@@ -1117,17 +1117,6 @@
 
   /* ------------------------------------------------------------ result modal */
   function showResult(res) {
-    if (res.won && res.campaignComplete) {
-      modal('<div class="result-hero"><div class="sigil">' + CAW.PIECES.king.glyph + '</div>' +
-        '<h3>' + T('Master of the World') + '</h3>' +
-        '<p class="sub">' + T('Every host has bent the knee. Your name will outlive stone.') + '</p></div>' +
-        '<div class="result-grid">' +
-          '<div class="result-stat"><b>' + (S.camp ? S.camp.battles : 0) + '</b><span>' + T('Battles') + '</span></div>' +
-          '<div class="result-stat"><b>' + (S.camp ? S.camp.gold : 0) + '</b><span>' + T('Gold') + '</span></div>' +
-        '</div>' +
-        '<button class="btn wide" data-act="to-title">' + T('Begin a new tale') + '</button>');
-      return;
-    }
     if (res.won) {
       const civ = CAW.CIVS[res.enemyCiv];
       const mate = res.endReason === 'checkmate';
@@ -1155,6 +1144,69 @@
       '<div class="result-grid"><div class="result-stat"><b>' + res.survivors + '</b><span>' + T('Survivors') + '</span></div></div>' +
       '<p class="sub">' + T('Survivors keep their experience. Replace the fallen and march again.') + '</p>' +
       '<button class="btn wide" data-act="to-map">' + T('Return to camp') + '</button>');
+  }
+
+  /* ------------------------------------------------------------ total victory */
+  /* Every rival capital has fallen: freeze a snapshot of the campaign (the save is already
+   * gone) and leave the battle for a full victory screen. */
+  function showTotalVictory(res) {
+    const camp = S.camp;
+    S.victory = {
+      civId: camp.civId,
+      difficulty: camp.difficulty,
+      battles: camp.battles,
+      gold: camp.gold,
+      owned: CAW.campaign.ownedCount(camp),
+      total: CAW.WORLD.provinces.length,
+      relics: camp.armory.length + camp.roster.reduce(function (n, r) { return n + CAW.campaign.itemsOfKind(r, 'relic').length; }, 0),
+      defeated: camp.defeated.slice(),
+      lastCiv: res.enemyCiv,
+      roster: camp.roster.map(function (r) { return { type: r.type, level: r.level, xp: r.xp }; })
+    };
+    S.battle = null;
+    S.selected = null; S.moves = []; S.menu = null; S.inspect = null;
+    closeModal();
+    S.view = 'victory';
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function viewVictory() {
+    const v = S.victory;
+    if (!v) return viewTitle();
+    const civ = CAW.CIVS[v.civId];
+    const diff = CAW.difficulty(v.difficulty);
+    const fallen = v.defeated.map(function (id) {
+      const c = CAW.CIVS[id];
+      return '<div class="fallen-ruler" style="--civ:' + c.color + '">' +
+        '<div class="fallen-portrait" role="img" aria-label="' + esc(c.king) + '">' + CAW.portrait(id) + '</div>' +
+        '<b>' + esc(c.king) + '</b><span>' + c.name + '</span></div>';
+    }).join('');
+    const veterans = v.roster.slice().sort(function (a, b) { return b.level - a.level || b.xp - a.xp; }).map(function (r) {
+      return '<div class="loot-piece">' +
+        '<span class="loot-glyph">' + ico(r.type, v.civId) + '</span>' +
+        '<span class="loot-name">' + CAW.pieceName(r.type, v.civId) + '</span>' +
+        '<span class="loot-xp">' + T('Lv') + ' ' + r.level + '</span></div>';
+    }).join('');
+    return '<div class="victory-screen" style="--civ:' + civ.color + '">' +
+      '<div class="ornament">&#10022;&#10022;&#10022;</div>' +
+      '<p class="kicker">' + T('Total Victory') + '</p>' +
+      '<h1 class="title-xl">' + T('Master of the World') + '</h1>' +
+      '<div class="victory-portrait" role="img" aria-label="' + esc(civ.king) + '">' + CAW.portrait(v.civId) + '</div>' +
+      '<p class="lede">' + T('{king} of {civ} rules the ancient world.', { king: esc(civ.king), civ: civ.name }) + '</p>' +
+      '<p class="sub">' + T('Every host has bent the knee. Your name will outlive stone.') + '</p>' +
+      '<div class="result-grid">' +
+        '<div class="result-stat"><b>' + v.battles + '</b><span>' + T('Battles') + '</span></div>' +
+        '<div class="result-stat"><b>' + v.owned + '/' + v.total + '</b><span>' + T('Provinces') + '</span></div>' +
+        '<div class="result-stat"><b>' + v.gold + '</b><span>' + T('Gold') + '</span></div>' +
+        '<div class="result-stat"><b>' + v.relics + '</b><span>' + T('Relics') + '</span></div>' +
+        '<div class="result-stat"><b>' + diff.icon + '</b><span>' + diff.name + '</span></div>' +
+      '</div>' +
+      '<h4 class="victory-head">' + T('The fallen rulers') + '</h4>' +
+      '<div class="fallen-grid">' + fallen + '</div>' +
+      (veterans ? '<h4 class="victory-head">' + T('Your veterans') + '</h4><div class="loot-roster victory-roster">' + veterans + '</div>' : '') +
+      '<div class="btn-row"><button class="btn" data-act="to-title">' + T('Begin a new tale') + '</button></div>' +
+    '</div>';
   }
 
   /* ------------------------------------------------------------ flow */
@@ -1514,7 +1566,9 @@
     } else {
       save();
     }
-    if (res.won) {
+    if (res.won && res.campaignComplete) {
+      showVictoryLoot(res, before, function () { showTotalVictory(res); });
+    } else if (res.won) {
       showVictoryLoot(res, before, function () { showResult(res); });
     } else {
       showResult(res);
@@ -1589,7 +1643,7 @@
     if (act === 'new') { S.view = 'civs'; render(); return; }
     if (act === 'pick') { S.pick = t.getAttribute('data-civ'); render(); return; }
     if (act === 'to-title') {
-      S.camp = null; S.battle = null; S.view = 'title'; closeModal(); render(); return;
+      S.camp = null; S.battle = null; S.victory = null; S.view = 'title'; closeModal(); render(); return;
     }
     if (act === 'march') {
       showCivLore(S.pick);
@@ -1737,7 +1791,7 @@
   }
 
   /* ------------------------------------------------------------ render */
-  function audioCiv() { return (S.battle && S.view === 'battle' ? S.battle.playerCiv : (S.camp && S.camp.civId)) || S.pick || 'rome'; }
+  function audioCiv() { return (S.battle && S.view === 'battle' ? S.battle.playerCiv : (S.camp && S.camp.civId) || (S.victory && S.victory.civId)) || S.pick || 'rome'; }
   function updateSoundBtn() {
     let el = document.getElementById('snd-btn');
     if (!el) { el = document.createElement('button'); el.id = 'snd-btn'; el.setAttribute('data-act', 'sound'); document.body.appendChild(el); }
@@ -1748,7 +1802,7 @@
     document.documentElement.style.setProperty('--chosen-label', JSON.stringify(T('Chosen').toUpperCase()));
     document.documentElement.lang = CAW.i18n.lang;
     if (CAW.audio) {
-      if (S.moodView !== S.view) { S.moodView = S.view; CAW.audio.setMood(S.view === 'battle' ? 'battle' : 'camp', audioCiv()); }
+      if (S.moodView !== S.view) { S.moodView = S.view; CAW.audio.setMood(S.view === 'battle' ? 'battle' : (S.view === 'victory' ? 'victory' : 'camp'), audioCiv()); }
       updateSoundBtn();
     }
     updateTopbar();
@@ -1758,6 +1812,7 @@
     else if (S.view === 'map') screenEl.innerHTML = viewMap();
     else if (S.view === 'deploy') screenEl.innerHTML = viewDeploy();
     else if (S.view === 'battle') screenEl.innerHTML = viewBattle();
+    else if (S.view === 'victory') screenEl.innerHTML = viewVictory();
   }
 
   document.addEventListener('click', onClick);
@@ -1784,6 +1839,7 @@
     if (S.view === 'civs') { S.view = 'title'; render(); return; }
     if (S.view === 'difficulty') { S.view = 'civs'; render(); return; }
     if (S.view === 'deploy') { S.deploy = null; S.view = 'map'; render(); return; }
+    if (S.view === 'victory') { S.camp = null; S.victory = null; S.view = 'title'; render(); return; }
     const now = Date.now();
     if (now - backArmedAt < 2000) {
       try { window.Capacitor.Plugins.App.exitApp(); } catch (e) { /* ignore */ }

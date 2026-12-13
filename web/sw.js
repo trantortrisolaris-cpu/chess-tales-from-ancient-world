@@ -1,6 +1,6 @@
 /* Service worker: lets the game install as an app and run with no connection.
  * Network-first (so a new deploy is picked up as soon as you are online), cache as the fallback. */
-const VERSION = 'ancient-world-v10';
+const VERSION = 'ancient-world-v11';
 const CORE = [
   "./",
   "index.html",
