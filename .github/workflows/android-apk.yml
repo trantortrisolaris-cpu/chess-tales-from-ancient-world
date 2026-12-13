@@ -40,9 +40,33 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
+      # Cache Gradle's downloads between runs, so most builds barely touch Maven Central.
+      - uses: gradle/actions/setup-gradle@v4
+
+      # repo.maven.apache.org rate-limits shared CI runners (HTTP 429 Too Many Requests).
+      # Resolve Maven Central artifacts from Google's official mirror first; the original
+      # repositories stay as a fallback.
+      - name: Use the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-central-mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          allprojects {
+            buildscript.repositories { maven { url mirror } }
+            repositories { maven { url mirror } }
+          }
+          GRADLE
+
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        # A transient network error should not sink the build: retry up to 3 times.
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon && exit 0
+            echo "Build attempt $attempt failed; retrying in 60s..."
+            sleep 60
+          done
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
