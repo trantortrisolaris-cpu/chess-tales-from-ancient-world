@@ -12,6 +12,8 @@
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230a0705'/%3E%3Cpath d='M20 50 L24 26 H40 L44 50Z M18 54 H46 V50 H18Z M22 26 V16 H27 V20 H31 V16 H33 V20 H37 V16 H42 V26Z' fill='%23e3b64d'/%3E%3C/svg%3E">
 <meta name="theme-color" content="#0a0705">
+<!-- The game has its own dark palette: never let the browser or WebView recolour it. -->
+<meta name="color-scheme" content="only light">
 </head>
 <body>
 <div class="vignette" aria-hidden="true"></div>
@@ -20,6 +22,7 @@
 <div id="modal-root"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<script src="src/i18n/i18n.js"></script>
 <script src="src/data/pieces.js"></script>
 <script src="src/data/items.js"></script>
 <script src="src/data/actions.js"></script>
@@ -41,6 +44,11 @@
 <script src="src/engine/ai.js"></script>
 <script src="src/engine/campaign.js"></script>
 <script src="src/audio.js"></script>
+<script src="src/i18n/es.js"></script>
+<script src="src/i18n/fr.js"></script>
+<script src="src/i18n/de.js"></script>
+<script src="src/i18n/it.js"></script>
+<script src="src/i18n/pt.js"></script>
 <script src="src/app.js"></script>
 <script>
 /* Installable + offline (browser/PWA only; the native Android shell already bundles the files). */

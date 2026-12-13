@@ -37,6 +37,10 @@ jobs:
       - name: Sync web assets into Android
         run: npx cap sync android
 
+      # Same look in light and dark phone mode: no DayNight theme, no forced darkening.
+      - name: Pin the app theme (no forced dark mode)
+        run: node scripts/android-theme.mjs
+
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 

@@ -1,6 +1,6 @@
 /* Service worker: lets the game install as an app and run with no connection.
  * Network-first (so a new deploy is picked up as soon as you are online), cache as the fallback. */
-const VERSION = 'ancient-world-v9';
+const VERSION = 'ancient-world-v10';
 const CORE = [
   "./",
   "index.html",
@@ -31,7 +31,13 @@ const CORE = [
   "src/engine/campaign.js",
   "src/engine/check.js",
   "src/engine/rng.js",
-  "src/engine/rules.js"
+  "src/engine/rules.js",
+  "src/i18n/i18n.js",
+  "src/i18n/es.js",
+  "src/i18n/fr.js",
+  "src/i18n/de.js",
+  "src/i18n/it.js",
+  "src/i18n/pt.js"
 ];
 
 self.addEventListener('install', function (e) {

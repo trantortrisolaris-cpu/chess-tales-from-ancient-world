@@ -15,7 +15,7 @@
       if (piece.civ === 'rome' && battle && battle.board) {
         if (CAW.board.orthoAllies(battle.board, piece) > 0) {
           def += 1;
-          notes.push('Testudo +1 DEF');
+          notes.push(CAW.t('Testudo +1 DEF'));
         }
       }
 
@@ -24,7 +24,7 @@
         const max = CAW.rules.stats(piece).maxHp;
         if (piece.hp >= max) {
           atk += 2;
-          notes.push('Fury +2 ATK');
+          notes.push(CAW.t('Fury +2 ATK'));
         }
       }
 
@@ -32,7 +32,7 @@
       if (piece.civ === 'macedon' && piece.type === 'knight') {
         atk += 2;
         def += 1;
-        notes.push('Hetairoi +2 ATK / +1 DEF');
+        notes.push(CAW.t('Hetairoi +2 ATK / +1 DEF'));
       }
 
       // Japan — Bushido: stacking buff from fallen friends.
@@ -58,7 +58,7 @@
         if (p.r == null) continue;
         if (Math.abs(p.r - pos.r) <= 1 && Math.abs(p.c - pos.c) <= 1) {
           p.buffAtk = (p.buffAtk || 0) + 1;
-          notes.push('Bushido: ' + CAW.PIECES[p.type].name + ' gains +1 ATK');
+          notes.push(CAW.t('Bushido: {p} gains +1 ATK', { p: CAW.pieceName(p.type, p.civ) }));
         }
       }
       return notes;
@@ -80,11 +80,11 @@
         reason: ''
       };
       if (civ.kind !== 'active') {
-        info.reason = 'Passive — always in effect';
+        info.reason = CAW.t('Passive — always in effect');
         return info;
       }
       if (state.used) {
-        info.reason = 'Already used this battle';
+        info.reason = CAW.t('Already used this battle');
         return info;
       }
       if (civId === 'egypt') {
@@ -95,7 +95,7 @@
         const fallen = (battle.graveyard[side] || []).filter(function (p) { return p.type === 'pawn'; });
         const sq = CAW.board.freeBackSquare(battle.board, side);
         info.available = fallen.length > 0 && !!sq;
-        if (!info.available) info.reason = fallen.length ? 'Your back rank is full' : 'No fallen Pawn to raise';
+        if (!info.available) info.reason = CAW.t(fallen.length ? 'Your back rank is full' : 'No fallen Pawn to raise');
         return info;
       }
       return info;
@@ -104,7 +104,7 @@
     /* Fires a once-per-battle power. Does not spend the turn itself. */
     useSpecial: function (battle, side) {
       const info = AB.specialInfo(battle, side);
-      if (!info.available) return { ok: false, error: info.reason || 'Unavailable' };
+      if (!info.available) return { ok: false, error: info.reason || CAW.t('Unavailable') };
       const civId = info.civId;
       battle.specials[civId].used = true;
 
@@ -116,24 +116,24 @@
           healed += Math.max(0, max - p.hp);
           p.hp = max;
         }
-        battle.log.push({ kind: 'ability', text: 'Gift of the Nile: ' + info.civ.name + ' restores ' + healed + ' wound' + (healed === 1 ? '' : 's') + '.' });
-        return { ok: true, text: 'The Nile heals your host.' };
+        battle.log.push({ kind: 'ability', text: CAW.tn(healed, 'Gift of the Nile: {civ} restores {n} wound.', 'Gift of the Nile: {civ} restores {n} wounds.', { civ: info.civ.name }) });
+        return { ok: true, text: CAW.t('The Nile heals your host.') };
       }
 
       if (civId === 'persia') {
         const fallen = battle.graveyard[side].filter(function (p) { return p.type === 'pawn'; });
         const pawn = fallen[fallen.length - 1];
         const sq = CAW.board.freeBackSquare(battle.board, side);
-        if (!pawn || !sq) return { ok: false, error: 'No place for the Immortal.' };
+        if (!pawn || !sq) return { ok: false, error: CAW.t('No place for the Immortal.') };
         battle.graveyard[side] = battle.graveyard[side].filter(function (p) { return p !== pawn; });
         pawn.side = side;
         pawn.hp = CAW.rules.stats(pawn).maxHp;
         CAW.board.put(battle.board, pawn, sq.r, sq.c);
-        battle.log.push({ kind: 'ability', text: 'Immortal Guard: a fallen Pawn returns to the ' + (side === 'player' ? 'southern' : 'northern') + ' rank.' });
-        return { ok: true, text: 'The Immortal rises again.' };
+        battle.log.push({ kind: 'ability', text: CAW.t(side === 'player' ? 'Immortal Guard: a fallen Pawn returns to the southern rank.' : 'Immortal Guard: a fallen Pawn returns to the northern rank.') });
+        return { ok: true, text: CAW.t('The Immortal rises again.') };
       }
 
-      return { ok: false, error: 'Nothing happens.' };
+      return { ok: false, error: CAW.t('Nothing happens.') };
     }
   };
 

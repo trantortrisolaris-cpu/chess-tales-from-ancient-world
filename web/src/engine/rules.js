@@ -68,26 +68,26 @@
       const dAb = CAW.abilities.statBonus(battle, defender);
       const notes = [];
       let aBase = aStats.atk + aAb.atk + DICE.initiative + act.atk;   // initiative: the attacker chose the moment
-      if (act.atk) notes.push(act.name + ' ' + (act.atk > 0 ? '+' : '') + act.atk + ' to hit');
-      if (attacker.weak > 0) { aBase -= CAW.WEAK_PENALTY; notes.push('Shaken -' + CAW.WEAK_PENALTY + ' ATK'); }
-      if (attacker.valor > 0) { aBase += CAW.VALOR_BONUS; notes.push('Valor +' + CAW.VALOR_BONUS + ' ATK'); }
+      if (act.atk) notes.push(CAW.t('{act} {n} to hit', { act: act.name, n: (act.atk > 0 ? '+' : '') + act.atk }));
+      if (attacker.weak > 0) { aBase -= CAW.WEAK_PENALTY; notes.push(CAW.t('Shaken') + ' -' + CAW.WEAK_PENALTY + ' ATK'); }
+      if (attacker.valor > 0) { aBase += CAW.VALOR_BONUS; notes.push(CAW.t('Valor') + ' +' + CAW.VALOR_BONUS + ' ATK'); }
       const sc = battle && battle.scenario;
       if (sc) {
         const am = sc[attacker.side], dm = sc[defender.side];
-        if (am && am.atk && battle.turnCount <= (am.until || 99)) { aBase += am.atk; notes.push((sc.name || 'Scenario') + ' ' + (am.atk > 0 ? '+' : '') + am.atk + ' ATK'); }
+        if (am && am.atk && battle.turnCount <= (am.until || 99)) { aBase += am.atk; notes.push((sc.name || CAW.t('Scenario')) + ' ' + (am.atk > 0 ? '+' : '') + am.atk + ' ATK'); }
         var dScen = dm && dm.def && battle.turnCount <= (dm.until || 99) ? dm.def : 0;
       }
       let dBase = dStats.def + dAb.def + (dScen || 0);
-      if (dScen) notes.push((sc.name || 'Scenario') + ' ' + (dScen > 0 ? '+' : '') + dScen + ' DEF');
+      if (dScen) notes.push((sc.name || CAW.t('Scenario')) + ' ' + (dScen > 0 ? '+' : '') + dScen + ' DEF');
       // Difficulty: on the hardest levels the enemy fights better.
       const diff = battle && battle.difficulty && CAW.difficulty ? CAW.difficulty(battle.difficulty) : null;
       if (diff) {
         if (attacker.side === 'enemy' && diff.enemyAtk) { aBase += diff.enemyAtk; notes.push(diff.name + ' +' + diff.enemyAtk + ' ATK'); }
         if (defender.side === 'enemy' && diff.enemyDef) { dBase += diff.enemyDef; notes.push(diff.name + ' +' + diff.enemyDef + ' DEF'); }
       }
-      if (defender.ward > 0) { dBase += CAW.WARD_BONUS; notes.push('Stoneskin +' + CAW.WARD_BONUS + ' DEF'); }
-      if (defender.guard) { dBase += CAW.GUARD_BONUS; notes.push('Guarding +' + CAW.GUARD_BONUS + ' DEF'); }
-      if (act.pierce) { dBase -= act.pierce; notes.push(act.name + ' ignores ' + act.pierce + ' DEF'); }
+      if (defender.ward > 0) { dBase += CAW.WARD_BONUS; notes.push(CAW.t('Stoneskin') + ' +' + CAW.WARD_BONUS + ' DEF'); }
+      if (defender.guard) { dBase += CAW.GUARD_BONUS; notes.push(CAW.t('Guarding') + ' +' + CAW.GUARD_BONUS + ' DEF'); }
+      if (act.pierce) { dBase -= act.pierce; notes.push(CAW.t('{act} ignores {n} DEF', { act: act.name, n: act.pierce })); }
       // Terrain (doc 4.2): one effect per ground.
       if (battle && battle.board) {
         const td = CAW.terrain.info(battle.board, defender.r, defender.c);

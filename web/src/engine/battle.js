@@ -158,10 +158,10 @@
 
     b.log.push({
       kind: 'info',
-      text: CAW.CIVS[b.enemyCiv].name + ' holds the field. ' + CAW.CIVS[b.playerCiv].name + ' marches to meet them.'
+      text: CAW.t('{foe} holds the field. {me} marches to meet them.', { foe: CAW.CIVS[b.enemyCiv].name, me: CAW.CIVS[b.playerCiv].name })
     });
     if (b.commander) {
-      b.log.push({ kind: 'ability', text: CAW.CIVS[b.enemyCiv].king + ' commands the defence of the capital in person.' });
+      b.log.push({ kind: 'ability', text: CAW.t('{king} commands the defence of the capital in person.', { king: CAW.CIVS[b.enemyCiv].king }) });
     }
     return b;
   }
@@ -208,7 +208,7 @@
       piece.hp = Math.min(newMax, piece.hp + (newMax - oldMax));
       b.log.push({
         kind: 'level',
-        text: CAW.pieceName(piece.type, piece.civ) + ' reaches level ' + newLevel + '!'
+        text: CAW.t('{p} reaches level {n}!', { p: CAW.pieceName(piece.type, piece.civ), n: newLevel })
       });
       return true;
     }
@@ -219,8 +219,8 @@
   function pillage(b, atk, def, res) {
     const P = CAW.PILLAGE, L = b.loot[atk.side], foe = def.side;
     const an = CAW.pieceName(atk.type, atk.civ), dn = CAW.pieceName(def.type, def.civ);
-    if (def.robbed) { b.log.push({ kind: 'info', text: dn + ' has nothing left to take.' }); return; }
-    if (L.n >= P.maxPerBattle) { b.log.push({ kind: 'info', text: an + ' cannot carry any more plunder.' }); return; }
+    if (def.robbed) { b.log.push({ kind: 'info', text: CAW.t('{d} has nothing left to take.', { d: dn }) }); return; }
+    if (L.n >= P.maxPerBattle) { b.log.push({ kind: 'info', text: CAW.t('{a} cannot carry any more plunder.', { a: an }) }); return; }
     const relic = (def.items || []).find(function (id) { return CAW.ITEMS[id] && CAW.ITEMS[id].kind === 'relic'; });
     if (relic) {
       def.items = def.items.filter(function (id) { return id !== relic; });
@@ -228,17 +228,17 @@
       const hasRelic = (atk.items || []).some(function (id) { return CAW.ITEMS[id] && CAW.ITEMS[id].kind === 'relic'; });
       if (!hasRelic && (atk.items || []).length < CAW.LIMITS.maxItemsPerPiece) atk.items.push(relic); else L.relics.push(relic);
       res.pillaged = { relic: relic };
-      b.log.push({ kind: 'steal', text: an + ' tears away ' + CAW.ITEMS[relic].name + ' from ' + dn + '!' });
+      b.log.push({ kind: 'steal', text: CAW.t('{a} tears away {item} from {d}!', { a: an, item: CAW.ITEMS[relic].name, d: dn }) });
       gainXp(b, atk, P.xp);
       return;
     }
     const room = P.battleCap - L.gold;
     const amount = Math.max(0, Math.min(b.purse[foe], P.goldBase + P.goldPerLevel * (atk.level || 1), room));
     def.robbed = true;
-    if (amount <= 0) { b.log.push({ kind: 'info', text: dn + ' carries nothing worth taking.' }); return; }
+    if (amount <= 0) { b.log.push({ kind: 'info', text: CAW.t('{d} carries nothing worth taking.', { d: dn }) }); return; }
     b.purse[foe] -= amount; L.gold += amount; L.n++;
     res.pillaged = { gold: amount };
-    b.log.push({ kind: 'steal', text: an + ' snatches ' + amount + ' gold from ' + dn + '!' });
+    b.log.push({ kind: 'steal', text: CAW.t('{a} snatches {n} gold from {d}!', { a: an, n: amount, d: dn }) });
     gainXp(b, atk, P.xp);
   }
 
@@ -246,22 +246,22 @@
   const POTION_LIMITS = { perBattle: 2 };
   function tryPotion(b, piece, id) {
     const pot = CAW.POTIONS && CAW.POTIONS[id];
-    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
-    if (!pot) return { ok: false, error: 'Unknown potion.' };
-    if (!piece || piece.hp <= 0) return { ok: false, error: 'That piece has fallen.' };
-    if (piece.side !== b.turn) return { ok: false, error: 'It is not that army\'s turn.' };
-    if (b.pendingPromotion) return { ok: false, error: 'Choose what the Pawn becomes first.' };
-    if (!(b.potions[piece.side][id] > 0)) return { ok: false, error: 'No ' + pot.name + ' left.' };
-    if (b.potionUse[piece.side] >= POTION_LIMITS.perBattle) return { ok: false, error: 'Only ' + POTION_LIMITS.perBattle + ' potions per battle.' };
-    if (piece.dosed) return { ok: false, error: 'That piece has already been dosed this battle.' };
-    if (CAW.check.inCheck(b.board, piece.side).check) return { ok: false, error: 'Answer the check first.' };
+    if (!b || b.status !== 'active') return { ok: false, error: CAW.t('The battle is over.') };
+    if (!pot) return { ok: false, error: CAW.t('Unknown potion.') };
+    if (!piece || piece.hp <= 0) return { ok: false, error: CAW.t('That piece has fallen.') };
+    if (piece.side !== b.turn) return { ok: false, error: CAW.t('It is not that army\'s turn.') };
+    if (b.pendingPromotion) return { ok: false, error: CAW.t('Choose what the Pawn becomes first.') };
+    if (!(b.potions[piece.side][id] > 0)) return { ok: false, error: CAW.t('No {potion} left.', { potion: pot.name }) };
+    if (b.potionUse[piece.side] >= POTION_LIMITS.perBattle) return { ok: false, error: CAW.t('Only {n} potions per battle.', { n: POTION_LIMITS.perBattle }) };
+    if (piece.dosed) return { ok: false, error: CAW.t('That piece has already been dosed this battle.') };
+    if (CAW.check.inCheck(b.board, piece.side).check) return { ok: false, error: CAW.t('Answer the check first.') };
     const max = CAW.rules.stats(piece).maxHp;
-    if (pot.heal && piece.hp >= max) return { ok: false, error: 'Already at full health.' };
+    if (pot.heal && piece.hp >= max) return { ok: false, error: CAW.t('Already at full health.') };
     if (pot.heal) piece.hp = pot.heal === 'full' ? max : Math.min(max, piece.hp + pot.heal);
     if (pot.valor) piece.valor = Math.max(piece.valor || 0, pot.valor + 1);
     if (pot.ward) piece.ward = Math.max(piece.ward || 0, pot.ward + 1);
     b.potions[piece.side][id]--; b.potionUse[piece.side]++; piece.dosed = true;
-    b.log.push({ kind: 'status', text: CAW.pieceName(piece.type, piece.civ) + ' drinks ' + pot.name + '.' });
+    b.log.push({ kind: 'status', text: CAW.t('{p} drinks {potion}.', { p: CAW.pieceName(piece.type, piece.civ), potion: pot.name }) });
     const res = { ok: true, potion: id, duel: null, moved: false, from: { r: piece.r, c: piece.c }, to: { r: piece.r, c: piece.c } };
     b.lastAction = res;
     endTurn(b);
@@ -272,7 +272,6 @@
     const an = CAW.pieceName(atk.type, atk.civ);
     const dn = CAW.pieceName(def.type, def.civ);
     const act = d.action || CAW.ACTIONS.strike;
-    const how = act.id === 'strike' ? 'strikes' : 'uses ' + act.name + ' on';
 
     // The action goes on cooldown whether it lands or not.
     if (act.cd > 0) atk.cd[act.id] = act.cd + 1;
@@ -281,7 +280,10 @@
       def.hp -= d.damage;
       b.log.push({
         kind: 'duel',
-        text: an + ' ' + how + ' ' + dn + (d.damage > 0 ? ' for ' + d.damage : ' — no wound') + (d.crit ? ' — CRITICAL!' : '.')
+        text: (act.id === 'strike'
+          ? CAW.t(d.damage > 0 ? '{a} strikes {d} for {n}' : '{a} strikes {d} — no wound', { a: an, d: dn, n: d.damage })
+          : CAW.t(d.damage > 0 ? '{a} uses {act} on {d} for {n}' : '{a} uses {act} on {d} — no wound', { a: an, d: dn, n: d.damage, act: act.name })) +
+          (d.crit ? CAW.t(' — CRITICAL!') : '.')
       });
 
       if (def.hp <= 0) {
@@ -293,37 +295,39 @@
           def.buffAtk = 0;
           def.stunned = 0; def.weak = 0; def.guard = false;
           res.steal = true;
-          b.log.push({ kind: 'steal', text: dn + ' is charmed — it now fights for ' + CAW.CIVS[atk.civ].name + '!' });
+          b.log.push({ kind: 'steal', text: CAW.t('{d} is charmed — it now fights for {civ}!', { d: dn, civ: CAW.CIVS[atk.civ].name }) });
         } else {
           destroy(b, def, pos);
           CAW.board.put(b.board, atk, pos.r, pos.c);
           res.captured = def;
-          b.log.push({ kind: 'kill', text: dn + ' falls. ' + an + ' takes the square.' });
+          b.log.push({ kind: 'kill', text: CAW.t('{d} falls. {a} takes the square.', { d: dn, a: an }) });
           gainXp(b, atk, CAW.rules.xpValue(def));
         }
       } else {
         if (d.stun) {
           def.stunned = Math.max(def.stunned, d.stun);
-          b.log.push({ kind: 'status', text: dn + ' is stunned — it will lose its next turn.' });
+          b.log.push({ kind: 'status', text: CAW.t('{d} is stunned — it will lose its next turn.', { d: dn }) });
         }
         if (d.weaken) {
           def.weak = Math.max(def.weak, d.weaken);
-          b.log.push({ kind: 'status', text: dn + ' is shaken (-' + CAW.WEAK_PENALTY + ' ATK for ' + d.weaken + ' turns).' });
+          b.log.push({ kind: 'status', text: CAW.t('{d} is shaken (-{p} ATK for {n} turns).', { d: dn, p: CAW.WEAK_PENALTY, n: d.weaken }) });
         }
-        b.log.push({ kind: 'info', text: dn + ' holds — ' + def.hp + ' HP remaining.' });
+        b.log.push({ kind: 'info', text: CAW.t('{d} holds — {n} HP remaining.', { d: dn, n: def.hp }) });
         if (act.pillage) pillage(b, atk, def, res);
       }
     } else {
       atk.hp -= d.counter;
       b.log.push({
         kind: 'miss',
-        text: an + "'s " + (act.id === 'strike' ? 'assault' : act.name) + ' is beaten back' + (d.fumble ? ' (natural 1)' : '') +
-          ' — ' + d.counter + ' wound' + (d.counter === 1 ? '' : 's') + ' taken.'
+        text: (act.id === 'strike'
+          ? CAW.t('The assault of {a} is beaten back', { a: an })
+          : CAW.t('{act} of {a} is beaten back', { a: an, act: act.name })) +
+          (d.fumble ? CAW.t(' (natural 1)') : '') + ' — ' + CAW.tn(d.counter, '{n} wound taken.', '{n} wounds taken.')
       });
       if (atk.hp <= 0) {
         destroy(b, atk, { r: atk.r, c: atk.c });
         res.attackerDied = true;
-        b.log.push({ kind: 'kill', text: an + ' is cut down by the counter-blow.' });
+        b.log.push({ kind: 'kill', text: CAW.t('{a} is cut down by the counter-blow.', { a: an }) });
       }
       gainXp(b, def, 1);
     }
@@ -346,7 +350,7 @@
     piece.type = to;
     const max = CAW.rules.stats(piece).maxHp;
     piece.hp = Math.min(max, piece.hp + 2);
-    b.log.push({ kind: 'promote', text: 'A Pawn reaches the far rank and is promoted to ' + CAW.PIECES[to].name + '.' });
+    b.log.push({ kind: 'promote', text: CAW.t('A Pawn reaches the far rank and is promoted to {p}.', { p: CAW.PIECES[to].name }) });
     return true;
   }
 
@@ -384,7 +388,7 @@
       return 'pass';                                         // nothing legal: the turn passes
     }
     if (st.check) {
-      b.log.push({ kind: 'check', text: (side === 'player' ? 'Your King is' : 'The enemy King is') + ' in CHECK!' });
+      b.log.push({ kind: 'check', text: CAW.t(side === 'player' ? 'Your King is in CHECK!' : 'The enemy King is in CHECK!') });
     }
     return 'play';
   }
@@ -399,14 +403,14 @@
       if (r === 'play') break;
       if (r === 'mate') {
         const loser = b.turn;
-        b.log.push({ kind: 'check', text: 'CHECKMATE — ' + (loser === 'player' ? 'your King has no escape.' : 'the enemy King has no escape.') });
+        b.log.push({ kind: 'check', text: CAW.t(loser === 'player' ? 'CHECKMATE — your King has no escape.' : 'CHECKMATE — the enemy King has no escape.') });
         b.endReason = 'checkmate';
         b.status = loser === 'player' ? 'lost' : 'won';
         return;
       }
       b.log.push({
         kind: 'info',
-        text: (b.turn === 'player' ? 'Your host' : 'The enemy') + ' has no legal move — the turn passes.'
+        text: CAW.t(b.turn === 'player' ? 'Your host has no legal move — the turn passes.' : 'The enemy has no legal move — the turn passes.')
       });
       switchTurn(b);
     }
@@ -426,19 +430,19 @@
   /* The single entry point for a move or an attack. Ends the turn on success. */
   function tryMove(b, piece, r, c, opts) {
     opts = opts || {};
-    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
-    if (!piece || piece.hp <= 0) return { ok: false, error: 'That piece has fallen.' };
-    if (piece.side !== b.turn) return { ok: false, error: 'It is not that army\'s turn.' };
+    if (!b || b.status !== 'active') return { ok: false, error: CAW.t('The battle is over.') };
+    if (!piece || piece.hp <= 0) return { ok: false, error: CAW.t('That piece has fallen.') };
+    if (piece.side !== b.turn) return { ok: false, error: CAW.t('It is not that army\'s turn.') };
 
-    if (b.pendingPromotion) return { ok: false, error: 'Choose what the Pawn becomes first.' };
+    if (b.pendingPromotion) return { ok: false, error: CAW.t('Choose what the Pawn becomes first.') };
 
     const legal = CAW.check.legalMoves(b, piece);
     const mv = legal.find(function (m) { return m.r === r && m.c === c; });
     if (!mv) {
       const own = CAW.check.inCheck(b.board, piece.side);
-      if (own.check) return { ok: false, error: 'Your King is in check — move him, block the line, or strike down the attacker.' };
+      if (own.check) return { ok: false, error: CAW.t('Your King is in check — move him, block the line, or strike down the attacker.') };
       const pseudo = CAW.board.movesFor(b.board, piece).some(function (m) { return m.r === r && m.c === c; });
-      return { ok: false, error: pseudo ? 'That would expose your King.' : 'Illegal move.' };
+      return { ok: false, error: CAW.t(pseudo ? 'That would expose your King.' : 'Illegal move.') };
     }
 
     const from = { r: piece.r, c: piece.c };
@@ -446,15 +450,15 @@
     const actionId = opts.action || 'strike';
     if (target) {
       const known = availableActions(b, piece).find(function (a) { return a.action.id === actionId && a.action.kind === 'attack'; });
-      if (!known) return { ok: false, error: 'This piece does not know that action.' };
-      if (!known.ready) return { ok: false, error: known.action.name + ' is recovering (' + known.cd + ' turn' + (known.cd === 1 ? '' : 's') + ').' };
+      if (!known) return { ok: false, error: CAW.t('This piece does not know that action.') };
+      if (!known.ready) return { ok: false, error: CAW.tn(known.cd, '{act} is recovering ({n} turn).', '{act} is recovering ({n} turns).', { act: known.action.name }) };
     }
     const res = { ok: true, from: from, to: { r: r, c: c }, duel: null, moved: false, promoted: false };
 
     if (!target) {
       CAW.board.put(b.board, piece, r, c);
       res.moved = true;
-      b.log.push({ kind: 'move', text: CAW.pieceName(piece.type, piece.civ) + ' advances.' });
+      b.log.push({ kind: 'move', text: CAW.t('{p} advances.', { p: CAW.pieceName(piece.type, piece.civ) }) });
     } else {
       const d = CAW.rules.duel(b, piece, target, { steal: !!opts.steal, action: actionId });
       res.duel = d;
@@ -480,14 +484,14 @@
 
   /* Guard: spend the whole turn bracing (+3 DEF until the piece's next turn). */
   function tryGuard(b, piece) {
-    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
-    if (!piece || piece.hp <= 0) return { ok: false, error: 'That piece has fallen.' };
-    if (piece.side !== b.turn) return { ok: false, error: 'It is not that army\'s turn.' };
-    if (piece.stunned > 0) return { ok: false, error: 'A stunned piece cannot act.' };
-    if (b.pendingPromotion) return { ok: false, error: 'Choose what the Pawn becomes first.' };
-    if (CAW.check.inCheck(b.board, piece.side).check) return { ok: false, error: 'You cannot guard while your King is in check.' };
+    if (!b || b.status !== 'active') return { ok: false, error: CAW.t('The battle is over.') };
+    if (!piece || piece.hp <= 0) return { ok: false, error: CAW.t('That piece has fallen.') };
+    if (piece.side !== b.turn) return { ok: false, error: CAW.t('It is not that army\'s turn.') };
+    if (piece.stunned > 0) return { ok: false, error: CAW.t('A stunned piece cannot act.') };
+    if (b.pendingPromotion) return { ok: false, error: CAW.t('Choose what the Pawn becomes first.') };
+    if (CAW.check.inCheck(b.board, piece.side).check) return { ok: false, error: CAW.t('You cannot guard while your King is in check.') };
     piece.guard = true;
-    b.log.push({ kind: 'status', text: CAW.pieceName(piece.type, piece.civ) + ' braces behind its guard (+' + CAW.GUARD_BONUS + ' DEF).' });
+    b.log.push({ kind: 'status', text: CAW.t('{p} braces behind its guard (+{n} DEF).', { p: CAW.pieceName(piece.type, piece.civ), n: CAW.GUARD_BONUS }) });
     const res = { ok: true, guarded: true, duel: null, moved: false, from: { r: piece.r, c: piece.c }, to: { r: piece.r, c: piece.c } };
     b.lastAction = res;
     endTurn(b);
@@ -497,7 +501,7 @@
   /* The player picked what the pending Pawn becomes; now the turn can end. */
   function choosePromotion(b, to) {
     const piece = b.pendingPromotion;
-    if (!piece) return { ok: false, error: 'No promotion pending.' };
+    if (!piece) return { ok: false, error: CAW.t('No promotion pending.') };
     b.pendingPromotion = null;
     promote(b, piece, to);
     b.lastAction.promoted = true;
@@ -507,8 +511,8 @@
   }
 
   function useSpecial(b, side) {
-    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
-    if (b.turn !== side) return { ok: false, error: 'Not that army\'s turn.' };
+    if (!b || b.status !== 'active') return { ok: false, error: CAW.t('The battle is over.') };
+    if (b.turn !== side) return { ok: false, error: CAW.t('Not that army\'s turn.') };
     const out = CAW.abilities.useSpecial(b, side);
     if (out.ok) endTurn(b);
     return out;
@@ -516,9 +520,9 @@
 
   /* An enemy commander's gambit (capital battles): spends the whole turn. */
   function useCommander(b, side) {
-    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
-    if (b.turn !== side) return { ok: false, error: 'Not that army\'s turn.' };
-    if (b.pendingPromotion) return { ok: false, error: 'Choose what the Pawn becomes first.' };
+    if (!b || b.status !== 'active') return { ok: false, error: CAW.t('The battle is over.') };
+    if (b.turn !== side) return { ok: false, error: CAW.t('Not that army\'s turn.') };
+    if (b.pendingPromotion) return { ok: false, error: CAW.t('Choose what the Pawn becomes first.') };
     const out = CAW.commander.use(b, side);
     if (out.ok) {
       out.duel = null; out.moved = false;

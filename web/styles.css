@@ -4,6 +4,7 @@
    ========================================================================== */
 
 :root{
+  color-scheme:only light;   /* same look in light and dark phone mode: no forced darkening */
   --bg-0:#0b0806;
   --bg-1:#171009;
   --parch:#f1e1bd;
@@ -147,7 +148,7 @@ button{font-family:inherit}
   box-shadow:0 0 0 2px var(--gold), 0 18px 40px rgba(0,0,0,.55);
 }
 .civ-card.selected::after{
-  content:"CHOSEN";position:absolute;top:10px;right:10px;
+  content:var(--chosen-label,"CHOSEN");position:absolute;top:10px;right:10px;
   font-size:10px;letter-spacing:.18em;color:#3a2708;
   background:linear-gradient(180deg,#f2d795,#c9a24a);padding:3px 7px;border-radius:2px;
 }
@@ -1056,7 +1057,7 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
 .diff-card:hover{transform:translateY(-3px)}
 .diff-card.selected{border-color:var(--gold-2);box-shadow:0 0 0 2px var(--gold),0 18px 40px rgba(0,0,0,.55)}
 .diff-card.selected::after{
-  content:"CHOSEN";position:absolute;top:8px;right:8px;font-size:10px;letter-spacing:.18em;color:#3a2708;
+  content:var(--chosen-label,"CHOSEN");position:absolute;top:8px;right:8px;font-size:10px;letter-spacing:.18em;color:#3a2708;
   background:linear-gradient(180deg,#f2d795,#c9a24a);padding:3px 7px;border-radius:2px
 }
 .diff-icon{font-size:38px;line-height:1}
@@ -1083,3 +1084,11 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
 .cm-effect{margin:0 0 .9rem;line-height:1.45}
 @keyframes cm-in{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
 @media (prefers-reduced-motion:reduce){.cm-portrait{animation:none}}
+
+/* ---- v10: language menu ---- */
+.lang-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0 16px}
+.lang-opt{display:flex;align-items:center;gap:10px;font:inherit;font-size:16px;color:var(--parch);cursor:pointer;
+  padding:12px 14px;border-radius:6px;border:1px solid rgba(201,162,74,.35);background:rgba(30,24,14,.7)}
+.lang-opt:hover{border-color:var(--gold-2)}
+.lang-opt.selected{border-color:var(--gold-2);box-shadow:0 0 0 2px var(--gold) inset;background:rgba(201,162,74,.16)}
+.lang-flag{font-size:24px;line-height:1}

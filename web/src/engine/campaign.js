@@ -75,8 +75,8 @@
     },
 
     scout: function (camp, id) {
-      if (C.visibility(camp, id) !== 'sighted') return { ok: false, error: 'Nothing left to learn there.' };
-      if (camp.gold < C.SCOUT_COST) return { ok: false, error: 'Scouts cost ' + C.SCOUT_COST + ' gold.' };
+      if (C.visibility(camp, id) !== 'sighted') return { ok: false, error: CAW.t('Nothing left to learn there.') };
+      if (camp.gold < C.SCOUT_COST) return { ok: false, error: CAW.t('Scouts cost {n} gold.', { n: C.SCOUT_COST }) };
       camp.gold -= C.SCOUT_COST;
       camp.scouted[id] = true;
       return { ok: true };
@@ -142,10 +142,10 @@
     potionCount: function (camp) { return Object.keys(camp.potions || {}).reduce(function (n, k) { return n + camp.potions[k]; }, 0); },
     buyPotion: function (camp, id) {
       const pot = CAW.POTIONS[id];
-      if (!pot) return { ok: false, error: 'Unknown potion.' };
-      if (camp.gold < pot.cost) return { ok: false, error: 'Not enough gold.' };
-      if ((camp.potions[id] || 0) >= CAW.POTION_CAP.perType) return { ok: false, error: 'You carry enough ' + pot.name + '.' };
-      if (C.potionCount(camp) >= CAW.POTION_CAP.total) return { ok: false, error: 'Your apothecary chest is full.' };
+      if (!pot) return { ok: false, error: CAW.t('Unknown potion.') };
+      if (camp.gold < pot.cost) return { ok: false, error: CAW.t('Not enough gold.') };
+      if ((camp.potions[id] || 0) >= CAW.POTION_CAP.perType) return { ok: false, error: CAW.t('You carry enough {potion}.', { potion: pot.name }) };
+      if (C.potionCount(camp) >= CAW.POTION_CAP.total) return { ok: false, error: CAW.t('Your apothecary chest is full.') };
       camp.gold -= pot.cost;
       camp.potions[id] = (camp.potions[id] || 0) + 1;
       return { ok: true };
@@ -207,20 +207,20 @@
 
     hire: function (camp, type) {
       const base = CAW.PIECES[type];
-      if (!base) return { ok: false, error: 'Unknown unit.' };
+      if (!base) return { ok: false, error: CAW.t('Unknown unit.') };
       if (type === 'king' && C.count(camp, 'king') >= CAW.LIMITS.maxKings) {
-        return { ok: false, error: 'Only one King may march.' };
+        return { ok: false, error: CAW.t('Only one King may march.') };
       }
       if (type === 'queen' && C.count(camp, 'queen') >= CAW.LIMITS.maxQueens) {
-        return { ok: false, error: 'Only one Queen may march.' };
+        return { ok: false, error: CAW.t('Only one Queen may march.') };
       }
       if (type === 'pawn' && C.count(camp, 'pawn') >= CAW.LIMITS.maxPawns) {
-        return { ok: false, error: 'Eight Pawns is the limit.' };
+        return { ok: false, error: CAW.t('Eight Pawns is the limit.') };
       }
       if (camp.roster.length >= CAW.LIMITS.maxPieces) {
-        return { ok: false, error: 'The army is full (' + CAW.LIMITS.maxPieces + ' pieces).' };
+        return { ok: false, error: CAW.t('The army is full ({n} pieces).', { n: CAW.LIMITS.maxPieces }) };
       }
-      if (camp.gold < base.cost) return { ok: false, error: 'Not enough gold.' };
+      if (camp.gold < base.cost) return { ok: false, error: CAW.t('Not enough gold.') };
       camp.gold -= base.cost;
       const entry = { uid: newUid(), type: type, level: 1, xp: 0, items: [] };
       camp.roster.push(entry);
@@ -231,13 +231,13 @@
     buyItem: function (camp, rosterUid, itemId) {
       const r = camp.roster.find(function (x) { return x.uid === rosterUid; });
       const it = CAW.ITEMS[itemId];
-      if (!r || !it) return { ok: false, error: 'Unknown item.' };
-      if (it.kind !== 'gear') return { ok: false, error: 'Relics are not for sale — take them from your enemies.' };
-      if (it.only && it.only.indexOf(r.type) < 0) return { ok: false, error: it.name + ' does not suit a ' + CAW.PIECES[r.type].name + '.' };
+      if (!r || !it) return { ok: false, error: CAW.t('Unknown item.') };
+      if (it.kind !== 'gear') return { ok: false, error: CAW.t('Relics are not for sale — take them from your enemies.') };
+      if (it.only && it.only.indexOf(r.type) < 0) return { ok: false, error: CAW.t('{item} does not suit a {p}.', { item: it.name, p: CAW.PIECES[r.type].name }) };
       if (C.itemsOfKind(r, 'gear').length >= CAW.LIMITS.maxGear) {
-        return { ok: false, error: 'That piece already carries gear.' };
+        return { ok: false, error: CAW.t('That piece already carries gear.') };
       }
-      if (camp.gold < it.cost) return { ok: false, error: 'Not enough gold.' };
+      if (camp.gold < it.cost) return { ok: false, error: CAW.t('Not enough gold.') };
       camp.gold -= it.cost;
       r.items.push(itemId);
       return { ok: true };
@@ -251,7 +251,7 @@
     equipRelic: function (camp, rosterUid, relicId) {
       const r = camp.roster.find(function (x) { return x.uid === rosterUid; });
       const at = camp.armory.indexOf(relicId);
-      if (!r || at < 0) return { ok: false, error: 'That relic is not in your armory.' };
+      if (!r || at < 0) return { ok: false, error: CAW.t('That relic is not in your armory.') };
       const old = C.itemsOfKind(r, 'relic');
       old.forEach(function (id) { r.items.splice(r.items.indexOf(id), 1); camp.armory.push(id); });
       camp.armory.splice(camp.armory.indexOf(relicId), 1);
@@ -261,17 +261,17 @@
 
     unequipRelic: function (camp, rosterUid) {
       const r = camp.roster.find(function (x) { return x.uid === rosterUid; });
-      if (!r) return { ok: false, error: 'No such piece.' };
+      if (!r) return { ok: false, error: CAW.t('No such piece.') };
       const rel = C.itemsOfKind(r, 'relic');
-      if (!rel.length) return { ok: false, error: 'No relic to remove.' };
+      if (!rel.length) return { ok: false, error: CAW.t('No relic to remove.') };
       rel.forEach(function (id) { r.items.splice(r.items.indexOf(id), 1); camp.armory.push(id); });
       return { ok: true };
     },
 
     dismiss: function (camp, rosterUid) {
       const r = camp.roster.find(function (x) { return x.uid === rosterUid; });
-      if (!r) return { ok: false, error: 'No such piece.' };
-      if (r.type === 'king') return { ok: false, error: 'A King cannot be dismissed.' };
+      if (!r) return { ok: false, error: CAW.t('No such piece.') };
+      if (r.type === 'king') return { ok: false, error: CAW.t('A King cannot be dismissed.') };
       C.itemsOfKind(r, 'relic').forEach(function (id) { camp.armory.push(id); });   // relics are never thrown away
       camp.roster = camp.roster.filter(function (x) { return x.uid !== rosterUid; });
       return { ok: true };
@@ -356,8 +356,8 @@
 
     collectRelief: function (camp, now) {
       const st = C.reliefStatus(camp, now);
-      if (!st.pending) return { ok: false, error: 'No tribute is on its way.' };
-      if (!st.ready) return { ok: false, error: 'The tribute has not arrived yet.' };
+      if (!st.pending) return { ok: false, error: CAW.t('No tribute is on its way.') };
+      if (!st.ready) return { ok: false, error: CAW.t('The tribute has not arrived yet.') };
       camp.gold += st.amount;
       camp.relief = null;
       return { ok: true, amount: st.amount };

@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const CAW = window.CAW;
+  const T = CAW.t, TN = CAW.tn;
   const screenEl = document.getElementById('screen');
   const modalEl = document.getElementById('modal-root');
   const toastEl = document.getElementById('toast');
@@ -71,14 +72,14 @@
     if (S.view === 'battle' && S.battle) {
       const b = S.battle;
       el.innerHTML =
-        '<div class="brand">A Tale of the Ancient World</div>' +
-        '<div class="top-right"><span class="chip">Turn ' + b.turnCount + '</span></div>';
+        '<div class="brand">' + T('A Tale of the Ancient World') + '</div>' +
+        '<div class="top-right"><span class="chip">' + T('Turn {n}', { n: b.turnCount }) + '</span></div>';
     } else if (S.view === 'map' && S.camp) {
       const mine = CAW.CIVS[S.camp.civId];
       el.innerHTML =
-        '<div class="brand">A Tale of the Ancient World</div>' +
+        '<div class="brand">' + T('A Tale of the Ancient World') + '</div>' +
         '<div class="top-right"><span class="chip">' + mine.name + '</span>' +
-        '<span class="chip diff-chip" title="Difficulty">' + CAW.campaign.diff(S.camp).icon + ' ' + CAW.campaign.diff(S.camp).name + '</span>' +
+        '<span class="chip diff-chip" title="' + T('Difficulty') + '">' + CAW.campaign.diff(S.camp).icon + ' ' + CAW.campaign.diff(S.camp).name + '</span>' +
         '<span class="purse"><span class="coin"></span>' + S.camp.gold + '</span></div>';
     } else {
       el.innerHTML = '';
@@ -90,16 +91,31 @@
     const hasSave = !!loadSave();
     return '<div class="title-screen">' +
       '<div class="ornament">&#10022;</div>' +
-      '<p class="kicker">A Chess Tale</p>' +
-      '<h1 class="title-xl">The Ancient World</h1>' +
-      '<p class="lede">Build a host. Roll the die. March across the ancient world.</p>' +
+      '<p class="kicker">' + T('A Chess Tale') + '</p>' +
+      '<h1 class="title-xl">' + T('The Ancient World') + '</h1>' +
+      '<p class="lede">' + T('Build a host. Roll the die. March across the ancient world.') + '</p>' +
       '<div class="btn-row">' +
-        '<button class="btn" data-act="new">New Campaign</button>' +
-        (hasSave ? '<button class="btn ghost" data-act="continue">Continue</button>' : '') +
-        '<button class="btn ghost" data-act="help">Rules</button>' +
+        '<button class="btn" data-act="new">' + T('New Campaign') + '</button>' +
+        (hasSave ? '<button class="btn ghost" data-act="continue">' + T('Continue') + '</button>' : '') +
+        '<button class="btn ghost" data-act="help">' + T('Rules') + '</button>' +
+        '<button class="btn ghost" data-act="lang">' + langLabel() + '</button>' +
       '</div>' +
-      '<div class="title-foot">Wounds, relics and d20 duels — chess with a blade in its teeth</div>' +
+      '<div class="title-foot">' + T('Wounds, relics and dice duels — chess with a blade in its teeth') + '</div>' +
     '</div>';
+  }
+
+  /* ------------------------------------------------------------ language */
+  function langLabel() {
+    const l = CAW.LANGS.find(function (x) { return x.id === CAW.i18n.lang; }) || CAW.LANGS[0];
+    return '🌐 ' + l.name;
+  }
+  function showLanguages() {
+    const opts = CAW.LANGS.map(function (l) {
+      return '<button class="lang-opt' + (l.id === CAW.i18n.lang ? ' selected' : '') + '" data-act="set-lang" data-lang="' + l.id + '">' +
+        '<span class="lang-flag">' + l.flag + '</span><span>' + l.name + '</span></button>';
+    }).join('');
+    modal('<h3>🌐 ' + T('Language') + '</h3><div class="lang-grid">' + opts + '</div>' +
+      '<button class="btn ghost wide" data-act="close">' + T('Close') + '</button>');
   }
 
   /* ------------------------------------------------------------ civ select */
@@ -113,7 +129,7 @@
         '<span class="civ-name">' + c.name + '</span>' +
         '<span class="civ-epithet">' + c.epithet + '</span>' +
         '<div class="civ-portrait" role="img" aria-label="' + esc(c.king) + '">' + CAW.portrait(id) + '</div>' +
-        '<span class="civ-king">' + c.king + ' · <i>' + c.kingTitle + '</i></span>' +
+        '<span class="civ-king">' + esc(c.king) + ' · <i>' + esc(c.kingTitle) + '</i></span>' +
         '<span class="civ-ability">' + c.ability + '</span>' +
         '<span class="civ-desc">' + c.abilityDesc + '</span>' +
         '<span class="civ-motto">“' + c.motto + '”</span>' +
@@ -121,14 +137,14 @@
     }).join('');
 
     return '<div class="page-head">' +
-        '<p class="kicker">Step One</p>' +
-        '<h2>Choose your civilization</h2>' +
-        '<p class="sub">Your King is fixed. Everything else is bought with gold.</p>' +
+        '<p class="kicker">' + T('Step One') + '</p>' +
+        '<h2>' + T('Choose your civilization') + '</h2>' +
+        '<p class="sub">' + T('Your King is fixed. Everything else is bought with gold.') + '</p>' +
       '</div>' +
       '<div class="civ-grid">' + cards + '</div>' +
       '<div class="sticky-actions">' +
-        '<button class="btn" data-act="march">March as ' + CAW.CIVS[S.pick].name + '</button>' +
-        '<button class="btn ghost" data-act="to-title">Back</button>' +
+        '<button class="btn" data-act="march">' + T('March as {civ}', { civ: CAW.CIVS[S.pick].name }) + '</button>' +
+        '<button class="btn ghost" data-act="to-title">' + T('Back') + '</button>' +
       '</div>';
   }
 
@@ -136,12 +152,12 @@
   function diffStats(d) {
     const pct = function (m) { const v = Math.round((m - 1) * 100); return (v > 0 ? '+' : '') + v + '%'; };
     const rows = [
-      ['Starting gold', d.startGold],
-      ['Enemy garrisons', d.budget === 1 ? 'Standard' : pct(d.budget)],
-      ['Enemy veterancy', d.enemyLevel ? (d.enemyLevel > 0 ? '+' : '') + d.enemyLevel + ' level' : 'Standard'],
-      ['Enemy combat', d.enemyAtk || d.enemyDef ? '+' + d.enemyAtk + ' ATK / +' + d.enemyDef + ' DEF' : 'Standard'],
-      ['Conquest spoils', d.reward === 1 ? 'Standard' : pct(d.reward)],
-      ['Commander gambits', d.commanderUses + ' per battle']
+      [T('Starting gold'), d.startGold],
+      [T('Enemy garrisons'), d.budget === 1 ? T('Standard') : pct(d.budget)],
+      [T('Enemy veterancy'), d.enemyLevel ? T('{n} level', { n: (d.enemyLevel > 0 ? '+' : '') + d.enemyLevel }) : T('Standard')],
+      [T('Enemy combat'), d.enemyAtk || d.enemyDef ? '+' + d.enemyAtk + ' ATK / +' + d.enemyDef + ' DEF' : T('Standard')],
+      [T('Conquest spoils'), d.reward === 1 ? T('Standard') : pct(d.reward)],
+      [T('Commander gambits'), T('{n} per battle', { n: d.commanderUses })]
     ];
     return '<dl class="diff-stats">' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
   }
@@ -158,19 +174,20 @@
       '</button>';
     }).join('');
     return '<div class="page-head">' +
-        '<p class="kicker">Step Two</p>' +
-        '<h2>Choose your difficulty</h2>' +
-        '<p class="sub">How fiercely will the ancient world resist ' + esc(CAW.CIVS[S.pick].name) + '? It is fixed for the whole campaign.</p>' +
+        '<p class="kicker">' + T('Step Two') + '</p>' +
+        '<h2>' + T('Choose your difficulty') + '</h2>' +
+        '<p class="sub">' + T('How fiercely will the ancient world resist {civ}? It is fixed for the whole campaign.', { civ: esc(CAW.CIVS[S.pick].name) }) + '</p>' +
       '</div>' +
       '<div class="diff-grid">' + cards + '</div>' +
       '<div class="sticky-actions">' +
-        '<button class="btn" data-act="begin-campaign">Begin as ' + CAW.DIFFICULTIES[S.diffPick].name + '</button>' +
-        '<button class="btn ghost" data-act="to-civs">Back</button>' +
+        '<button class="btn" data-act="begin-campaign">' + T('Begin as {d}', { d: CAW.DIFFICULTIES[S.diffPick].name }) + '</button>' +
+        '<button class="btn ghost" data-act="to-civs">' + T('Back') + '</button>' +
       '</div>';
   }
 
   /* ------------------------------------------------------------ map */
   const TERRAIN_NAME = { grass: 'Open plains', desert: 'Desert', forest: 'Forest', hills: 'Hills' };
+  function terrainName(id) { return T(TERRAIN_NAME[id] || 'Plains'); }
 
   function mapSvg(camp) {
     const Wd = CAW.WORLD, win = Wd.win, C = CAW.campaign;
@@ -220,7 +237,7 @@
     }).join('');
 
     const seaLabels = Wd.seas.map(function (t) {
-      return '<text class="sea-label" x="' + t.x + '" y="' + t.y + '">' + t.t + '</text>';
+      return '<text class="sea-label" x="' + t.x + '" y="' + t.y + '">' + esc(t.t) + '</text>';
     }).join('');
 
     const roads = Wd.edges.filter(function (e) {
@@ -251,7 +268,7 @@
       '</g>';
     }).join('');
 
-    return '<svg class="worldmap" style="aspect-ratio:' + (vb.w / vb.h).toFixed(3) + '" viewBox="' + vb.x.toFixed(1) + ' ' + vb.y.toFixed(1) + ' ' + vb.w.toFixed(1) + ' ' + vb.h.toFixed(1) + '" preserveAspectRatio="xMidYMid meet" aria-label="Map of the ancient world">' +
+    return '<svg class="worldmap" style="aspect-ratio:' + (vb.w / vb.h).toFixed(3) + '" viewBox="' + vb.x.toFixed(1) + ' ' + vb.y.toFixed(1) + ' ' + vb.w.toFixed(1) + ' ' + vb.h.toFixed(1) + '" preserveAspectRatio="xMidYMid meet" aria-label="' + T('Map of the ancient world') + '">' +
       '<defs>' +
         '<linearGradient id="sea2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#21495a"/><stop offset="1" stop-color="#0b1b25"/></linearGradient>' +
         '<linearGradient id="land2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a9a6e"/><stop offset="1" stop-color="#5f5c3e"/></linearGradient>' +
@@ -279,7 +296,7 @@
   function ico(type, civId, side) { return CAW.pieceIcon(type, civId, side || 'player'); }
 
   function itemChips(ids) {
-    if (!ids || !ids.length) return '<span class="no-items">no gear or relics</span>';
+    if (!ids || !ids.length) return '<span class="no-items">' + T('no gear or relics') + '</span>';
     return ids.map(function (id) {
       const it = CAW.ITEMS[id];
       if (!it) return esc(id);
@@ -299,11 +316,11 @@
     if (!st.pending) return '';
     if (st.ready) {
       return '<div class="relief-card ready">' +
-        '<div><b>Tribute has arrived</b><span>Your homeland sends <b>' + st.amount + ' gold</b> to rebuild the host.</span></div>' +
-        '<button class="btn" data-act="collect-relief">Collect ' + st.amount + ' gold</button></div>';
+        '<div><b>' + T('Tribute has arrived') + '</b><span>' + T('Your homeland sends <b>{n} gold</b> to rebuild the host.', { n: st.amount }) + '</span></div>' +
+        '<button class="btn" data-act="collect-relief">' + T('Collect {n} gold', { n: st.amount }) + '</button></div>';
     }
     return '<div class="relief-card">' +
-      '<div><b>Tribute from home</b><span>+' + st.amount + ' gold arrive in <em data-relief-clock>' + fmtDuration(st.msLeft) + '</em></span></div>' +
+      '<div><b>' + T('Tribute from home') + '</b><span>' + T('+{n} gold arrive in {time}', { n: st.amount, time: '<em data-relief-clock>' + fmtDuration(st.msLeft) + '</em>' }) + '</span></div>' +
       '<div class="relief-bar"><i data-relief-bar style="width:' + Math.round(st.progress * 100) + '%"></i></div></div>';
   }
 
@@ -312,7 +329,7 @@
     const st = CAW.campaign.reliefStatus(S.camp);
     if (!st.pending) return;
     if (st.ready) {
-      if (!S.reliefSeen) { S.reliefSeen = true; toast('Your homeland\'s tribute has arrived!'); }
+      if (!S.reliefSeen) { S.reliefSeen = true; toast(T('Your homeland\'s tribute has arrived!')); }
       if (document.querySelector('[data-relief-clock]')) render();
       return;
     }
@@ -329,13 +346,13 @@
     return '<div class="roster-row">' +
       '<span class="roster-glyph">' + ico(r.type, S.camp.civId, 'player') + '</span>' +
       '<div class="roster-meta">' +
-        '<div><b>' + CAW.pieceName(r.type, S.camp.civId) + '</b><span class="lv-chip">Lv ' + r.level + '</span></div>' +
+        '<div><b>' + CAW.pieceName(r.type, S.camp.civId) + '</b><span class="lv-chip">' + T('Lv') + ' ' + r.level + '</span></div>' +
         '<div class="roster-stats">ATK ' + s.atk + ' · DEF ' + s.def + ' · DMG ' + s.dmg + ' · HP ' + s.maxHp + '</div>' +
         '<div class="roster-items">' + items + '</div>' +
       '</div>' +
       '<div class="roster-actions">' +
-        '<button class="mini" data-act="relic" data-uid="' + r.uid + '" title="Quartermaster: gear and relics">&#10022;</button>' +
-        (r.type !== 'king' ? '<button class="mini danger" data-act="dismiss" data-uid="' + r.uid + '" title="Dismiss">&#215;</button>' : '') +
+        '<button class="mini" data-act="relic" data-uid="' + r.uid + '" title="' + T('Quartermaster: gear and relics') + '">&#10022;</button>' +
+        (r.type !== 'king' ? '<button class="mini danger" data-act="dismiss" data-uid="' + r.uid + '" title="' + T('Dismiss') + '">&#215;</button>' : '') +
       '</div>' +
     '</div>';
   }
@@ -346,7 +363,7 @@
     if (missingKing) {
       out += '<button class="shop-item" data-act="hire" data-type="king">' +
         '<span class="glyph">' + ico('king', S.camp.civId) + '</span>' +
-        '<span class="shop-meta"><b>King</b><small>free · restore your line</small></span>' +
+        '<span class="shop-meta"><b>' + CAW.pieceName('king', S.camp.civId) + '</b><small>' + T('free · restore your line') + '</small></span>' +
         '<span class="plus">+</span></button>';
     }
     out += CAW.PIECE_ORDER.filter(function (t) { return t !== 'king'; }).map(function (t) {
@@ -354,19 +371,19 @@
       const dis = camp.gold < p.cost ? ' disabled' : '';
       return '<button class="shop-item" data-act="hire" data-type="' + t + '"' + dis + '>' +
         '<span class="glyph">' + ico(t, camp.civId) + '</span>' +
-        '<span class="shop-meta"><b>' + p.name + '</b><small>' + p.cost + ' gold · ' + p.hp + ' HP</small></span>' +
+        '<span class="shop-meta"><b>' + CAW.pieceName(t, camp.civId) + '</b><small>' + T('{n} gold', { n: p.cost }) + ' · ' + p.hp + ' HP</small></span>' +
         '<span class="plus">+</span></button>';
     }).join('');
     return out;
   }
 
   function armoryPanel(camp) {
-    return '<h4 class="shop-title">Armory <small>(spoils only)</small></h4>' +
+    return '<h4 class="shop-title">' + T('Armory') + ' <small>(' + T('spoils only') + ')</small></h4>' +
       (camp.armory.length
         ? '<div class="armory">' + camp.armory.map(function (id) {
             return '<span class="item-chip relic" title="' + esc(CAW.ITEMS[id].desc) + '">✦ ' + esc(CAW.ITEMS[id].name) + '</span>';
           }).join('') + '</div>'
-        : '<p class="hint">Empty. Relics cannot be bought — plunder them from enemies.</p>');
+        : '<p class="hint">' + T('Empty. Relics cannot be bought — plunder them from enemies.') + '</p>');
   }
 
   function glyphCounts(army, civId) {
@@ -378,8 +395,8 @@
 
   function relicNote(army) {
     const rel = CAW.campaign.garrisonRelics(army);
-    if (!rel.length) return '<p class="hint relic-note none">No famous relics are carried here.</p>';
-    return '<p class="hint relic-note">✦ Relics to plunder: ' + rel.map(function (x) {
+    if (!rel.length) return '<p class="hint relic-note none">' + T('No famous relics are carried here.') + '</p>';
+    return '<p class="hint relic-note">✦ ' + T('Relics to plunder:') + ' ' + rel.map(function (x) {
       return '<b>' + esc(CAW.ITEMS[x.id].name) + '</b> <span>(' + CAW.PIECES[x.type].name + ')</span>';
     }).join(', ') + '</p>';
   }
@@ -388,43 +405,43 @@
     const C = CAW.campaign;
     const id = S.selProv;
     if (!id) {
-      return '<div class="prov-card empty"><h4>The Frontier</h4>' +
-        '<p>Tap a bordering land. Provinces beside your realm are <b>sighted</b>, but you will not know who holds them — or how strongly — until you scout.</p></div>';
+      return '<div class="prov-card empty"><h4>' + T('The Frontier') + '</h4>' +
+        '<p>' + T('Tap a bordering land. Provinces beside your realm are <b>sighted</b>, but you will not know who holds them — or how strongly — until you scout.') + '</p></div>';
     }
     const p = CAW.WORLD.byId[id];
     const v = C.visibility(camp, id);
-    const terrain = TERRAIN_NAME[p.terrain] || 'Plains';
+    const terrain = terrainName(p.terrain);
     if (v === 'owned') {
-      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip">Yours</span></div>' +
-        '<p class="hint">' + terrain + (p.capital ? ' · your capital' : '') + '. Under your banner.</p></div>';
+      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip">' + T('Yours') + '</span></div>' +
+        '<p class="hint">' + terrain + (p.capital ? ' · ' + T('your capital') : '') + '. ' + T('Under your banner.') + '</p></div>';
     }
     if (v === 'hidden') {
-      return '<div class="prov-card empty"><h4>Unknown land</h4><p>Hidden in the fog.</p></div>';
+      return '<div class="prov-card empty"><h4>' + T('Unknown land') + '</h4><p>' + T('Hidden in the fog.') + '</p></div>';
     }
     const reward = C.reward(camp, id);
     if (v === 'sighted') {
-      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip unknown">Unknown force</span></div>' +
-        '<p class="hint">' + terrain + '. Campfires on the horizon — you cannot tell whose, or how many.</p>' +
+      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip unknown">' + T('Unknown force') + '</span></div>' +
+        '<p class="hint">' + terrain + '. ' + T('Campfires on the horizon — you cannot tell whose, or how many.') + '</p>' +
         '<div class="prov-actions">' +
-          '<button class="btn small" data-act="scout" data-id="' + id + '"' + (camp.gold < C.SCOUT_COST ? ' disabled' : '') + '>Send scouts · ' + C.SCOUT_COST + 'g</button>' +
-          '<button class="btn ghost small" data-act="fight" data-id="' + id + '">March blind</button>' +
+          '<button class="btn small" data-act="scout" data-id="' + id + '"' + (camp.gold < C.SCOUT_COST ? ' disabled' : '') + '>' + T('Send scouts') + ' · ' + C.SCOUT_COST + 'g</button>' +
+          '<button class="btn ghost small" data-act="fight" data-id="' + id + '">' + T('March blind') + '</button>' +
         '</div></div>';
     }
     const civ = CAW.CIVS[camp.owner[id]];
     const army = C.garrison(camp, id);
     const ratio = C.provinceBudget(camp, id) / Math.max(1, C.armyValue(camp));
-    const odds = ratio < 0.7 ? 'Weakly held' : (ratio < 1 ? 'An even match' : (ratio < 1.4 ? 'Strongly held' : 'Overwhelming'));
+    const odds = T(ratio < 0.7 ? 'Weakly held' : (ratio < 1 ? 'An even match' : (ratio < 1.4 ? 'Strongly held' : 'Overwhelming')));
     const lvl = army[0].level || 1;
     return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4>' +
         '<span class="chip" style="border-color:' + civ.color + '">' + civ.name + '</span></div>' +
-      '<p class="hint">' + terrain + ' · ' + civ.king + (p.capital ? ' · <b>capital</b>' : '') +
-        (camp.defeated.indexOf(civ.id) >= 0 ? ' · leaderless' : '') + '</p>' +
-      '<div class="garrison">' + glyphCounts(army, civ.id) + '<span class="odds">' + odds + (lvl > 1 ? ' · veterans Lv ' + lvl : '') + '</span></div>' +
+      '<p class="hint">' + terrain + ' · ' + civ.king + (p.capital ? ' · <b>' + T('capital') + '</b>' : '') +
+        (camp.defeated.indexOf(civ.id) >= 0 ? ' · ' + T('leaderless') : '') + '</p>' +
+      '<div class="garrison">' + glyphCounts(army, civ.id) + '<span class="odds">' + odds + (lvl > 1 ? ' · ' + T('veterans Lv {n}', { n: lvl }) : '') + '</span></div>' +
       relicNote(army) +
       (p.capital && camp.defeated.indexOf(civ.id) < 0 && CAW.COMMANDERS[civ.id]
-        ? '<p class="hint commander-note">' + CAW.COMMANDERS[civ.id].icon + ' ' + esc(civ.king) + ' defends in person: <b>' + esc(CAW.COMMANDERS[civ.id].action) + '</b></p>' : '') +
-      '<p class="hint">Spoils: <b>+' + reward + ' gold</b>' + (p.capital ? ' · the civilization falls' : '') + '</p>' +
-      '<div class="prov-actions"><button class="btn wide" data-act="fight" data-id="' + id + '">March on ' + esc(p.name) + '</button></div></div>';
+        ? '<p class="hint commander-note">' + CAW.COMMANDERS[civ.id].icon + ' ' + T('{king} defends in person:', { king: esc(civ.king) }) + ' <b>' + esc(CAW.COMMANDERS[civ.id].action) + '</b></p>' : '') +
+      '<p class="hint">' + T('Spoils:') + ' <b>' + T('+{n} gold', { n: reward }) + '</b>' + (p.capital ? ' · ' + T('the civilization falls') : '') + '</p>' +
+      '<div class="prov-actions"><button class="btn wide" data-act="fight" data-id="' + id + '">' + T('March on {prov}', { prov: esc(p.name) }) + '</button></div></div>';
   }
 
   function viewMap() {
@@ -435,34 +452,34 @@
 
     return '<div class="page-head">' +
         '<p class="kicker">' + my.name + ' · ' + my.king + '</p>' +
-        '<h2>The March of ' + my.name + '</h2>' +
+        '<h2>' + T('The March of {civ}', { civ: my.name }) + '</h2>' +
         '<p class="sub"><b>' + my.ability + '</b> — ' + my.abilityDesc + '</p>' +
       '</div>' +
       '<div class="map-stack">' +
         '<section class="map-wrap">' +
-          '<div class="map-stats"><span>Provinces <b>' + C.ownedCount(camp) + '/' + CAW.WORLD.provinces.length + '</b></span>' +
-            '<span>Rival capitals <b>' + camp.defeated.length + '/' + rivals + '</b></span>' +
-            '<button class="mapbtn" data-act="codex">📜 Chronicle</button><button class="mapbtn" data-act="map-zoom">' + (S.mapFull ? '⌖ Frontier' : '🌍 Overview') + '</button></div>' +
+          '<div class="map-stats"><span>' + T('Provinces') + ' <b>' + C.ownedCount(camp) + '/' + CAW.WORLD.provinces.length + '</b></span>' +
+            '<span>' + T('Rival capitals') + ' <b>' + camp.defeated.length + '/' + rivals + '</b></span>' +
+            '<button class="mapbtn" data-act="codex">📜 ' + T('Chronicle') + '</button><button class="mapbtn" data-act="map-zoom">' + (S.mapFull ? '⌖ ' + T('Frontier') : '🌍 ' + T('Overview')) + '</button>' +
+            '<button class="mapbtn" data-act="lang">' + langLabel() + '</button></div>' +
           mapSvg(camp) +
           '<div class="prov-pop">' + provCard(camp) + '</div>' +
           '<div class="map-legend">' +
-            '<span><i class="dot home"></i>Your realm</span>' +
-            '<span><i class="dot sighted"></i>Sighted (?)</span>' +
-            '<span><i class="dot next"></i>Scouted foe</span>' +
-            '<span><i class="dot fog"></i>Fog of war</span>' +
+            '<span><i class="dot home"></i>' + T('Your realm') + '</span>' +
+            '<span><i class="dot sighted"></i>' + T('Sighted (?)') + '</span>' +
+            '<span><i class="dot next"></i>' + T('Scouted foe') + '</span>' +
+            '<span><i class="dot fog"></i>' + T('Fog of war') + '</span>' +
           '</div>' +
         '</section>' +
         '<aside class="panel camp-panel">' +
           reliefCard(camp) +
           '<div class="camp-col">' +
-            '<div class="panel-head"><h3>War Camp</h3>' +
+            '<div class="panel-head"><h3>' + T('War Camp') + '</h3>' +
               '<span class="purse"><span class="coin"></span>' + camp.gold + '</span></div>' +
-            '<p class="hint">' + camp.roster.length + '/' + CAW.LIMITS.maxPieces + ' pieces · host worth ' +
-              C.armyValue(camp) + ' gold</p>' +
+            '<p class="hint">' + T('{n}/{max} pieces · host worth {gold} gold', { n: camp.roster.length, max: CAW.LIMITS.maxPieces, gold: C.armyValue(camp) }) + '</p>' +
             '<div class="roster">' + camp.roster.map(rosterRow).join('') + '</div>' +
           '</div>' +
           '<div class="camp-col">' +
-            '<h4 class="shop-title">Recruit</h4>' +
+            '<h4 class="shop-title">' + T('Recruit') + '</h4>' +
             '<div class="shop-grid">' + shopButtons(camp) + '</div>' +
             armoryPanel(camp) +
             supplySection(camp) +
@@ -478,11 +495,11 @@
       const have = camp.potions[id] || 0;
       const can = camp.gold >= pot.cost && have < CAW.POTION_CAP.perType && C.potionCount(camp) < CAW.POTION_CAP.total;
       return '<button class="supply-btn' + (can ? '' : ' disabled') + '" data-act="buy-potion" data-id="' + id + '"' + (can ? '' : ' disabled') + '>' +
-        '<span class="supply-name">' + pot.icon + ' ' + pot.name + ' <span class="supply-hp">(carry ' + have + '/' + CAW.POTION_CAP.perType + ')</span></span>' +
+        '<span class="supply-name">' + pot.icon + ' ' + pot.name + ' <span class="supply-hp">(' + T('carry {n}/{max}', { n: have, max: CAW.POTION_CAP.perType }) + ')</span></span>' +
         '<span class="supply-item">' + pot.cost + 'g · ' + esc(pot.desc) + '</span></button>';
     }).join('');
-    return '<h4 class="shop-title">Apothecary</h4>' +
-      '<p class="hint">Potions are drunk in battle as a turn action: 2 per battle, one dose per piece, never while your King is in check. Unused potions return to camp.</p>' +
+    return '<h4 class="shop-title">' + T('Apothecary') + '</h4>' +
+      '<p class="hint">' + T('Potions are drunk in battle as a turn action: 2 per battle, one dose per piece, never while your King is in check. Unused potions return to camp.') + '</p>' +
       '<div class="supply-grid">' + html + '</div>';
   }
 
@@ -492,7 +509,7 @@
     if (!h) return '';
     return '<div class="hist-block"><p class="hist-year">' + esc(h.year) + '</p><h3>' + esc(h.title) + '</h3>' +
       '<p>' + esc(h.ctx) + '</p>' +
-      (full ? '<h5>What happened</h5><p>' + esc(h.hist) + '</p><h5>Legacy</h5><p>' + esc(h.legacy) + '</p>' : '') +
+      (full ? '<h5>' + T('What happened') + '</h5><p>' + esc(h.hist) + '</p><h5>' + T('Legacy') + '</h5><p>' + esc(h.legacy) + '</p>' : '') +
       '</div>';
   }
 
@@ -505,9 +522,9 @@
     const uses = CAW.campaign.diff(S.camp).commanderUses;
     return '<div class="commander-brief" style="--civ:' + civ.color + '">' +
       '<div class="cb-portrait" role="img" aria-label="' + esc(civ.king) + '">' + CAW.portrait(civId) + '</div>' +
-      '<div><p class="hist-label">The ruler takes the field</p>' +
+      '<div><p class="hist-label">' + T('The ruler takes the field') + '</p>' +
       '<b>' + esc(civ.king) + ', ' + esc(civ.kingTitle) + '</b>' +
-      '<p>' + cm.icon + ' <b>' + esc(cm.action) + '</b> (' + uses + '× per battle) — ' + esc(cm.desc) + '</p></div></div>';
+      '<p>' + cm.icon + ' <b>' + esc(cm.action) + '</b> (' + T('{n}× per battle', { n: uses }) + ') — ' + esc(cm.desc) + '</p></div></div>';
   }
 
   function showBriefing(id) {
@@ -515,9 +532,9 @@
     if (!h) return;
     modal('<div class="brief-modal">' + histBlock(id, false) +
       commanderBrief(id) +
-      '<div class="twist-card"><b>On the field — ' + esc(h.twist.name) + '</b><p>' + esc(h.twist.desc) + '</p></div>' +
-      '<p class="hint">Reality did not bind the outcome: it is yours to write.</p>' +
-      '<button class="btn wide" data-act="close">To the deployment</button></div>');
+      '<div class="twist-card"><b>' + T('On the field') + ' — ' + esc(h.twist.name) + '</b><p>' + esc(h.twist.desc) + '</p></div>' +
+      '<p class="hint">' + T('Reality did not bind the outcome: it is yours to write.') + '</p>' +
+      '<button class="btn wide" data-act="close">' + T('To the deployment') + '</button></div>');
   }
 
   function showCodex() {
@@ -526,11 +543,11 @@
       const h = CAW.HISTORY[p.id];
       const open = camp.codex && camp.codex[p.id];
       return '<button class="codex-row' + (open ? '' : ' locked') + '" data-act="codex-open" data-id="' + p.id + '"' + (open ? '' : ' disabled') + '>' +
-        '<span>' + (open ? esc(h.title) : '??? ' + esc(p.name)) + '</span><small>' + (open ? esc(h.year) : 'Fight here to unlock') + '</small></button>';
+        '<span>' + (open ? esc(h.title) : '??? ' + esc(p.name)) + '</span><small>' + (open ? esc(h.year) : T('Fight here to unlock')) + '</small></button>';
     }).join('');
     const n = Object.keys(camp.codex || {}).length;
-    modal('<div class="codex-modal"><h3>Chronicle of the Ancient World</h3><p class="hint">' + n + '/' + CAW.WORLD.provinces.length + ' episodes recorded.</p>' +
-      '<div class="codex-list">' + list + '</div><button class="btn wide" data-act="close">Close</button></div>');
+    modal('<div class="codex-modal"><h3>' + T('Chronicle of the Ancient World') + '</h3><p class="hint">' + T('{n}/{max} episodes recorded.', { n: n, max: CAW.WORLD.provinces.length }) + '</p>' +
+      '<div class="codex-list">' + list + '</div><button class="btn wide" data-act="close">' + T('Close') + '</button></div>');
   }
 
   /* ------------------------------------------------------------ deployment view */
@@ -557,7 +574,7 @@
         'style="--pc:' + (CAW.CIVS[S.camp.civId].color2) + '">' +
         '<span class="deploy-glyph">' + ico(p.type, S.camp.civId) + '</span>' +
         '<span class="deploy-name">' + CAW.pieceName(p.type, S.camp.civId) + '</span>' +
-        (placed ? '<span class="deploy-at">at ' + String.fromCharCode(97 + pos.c) + (rows - pos.r) + '</span>' : '<span class="deploy-at">—</span>') +
+        (placed ? '<span class="deploy-at">' + T('at') + ' ' + String.fromCharCode(97 + pos.c) + (rows - pos.r) + '</span>' : '<span class="deploy-at">—</span>') +
         '</div>';
     }).join('');
 
@@ -586,30 +603,30 @@
     const canEngage = placedCount === d.pieces.length && d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; });
 
     return '<div class="page-head">' +
-      '<p class="kicker">Deployment</p>' +
-      '<h2>Draw up the host</h2>' +
-      '<p class="sub">Place your units in your half of the field. Terrain: <b>' + d.terrain + '</b> · Opponent: <b>' + esc(enemy.name) + '</b></p>' +
+      '<p class="kicker">' + T('Deployment') + '</p>' +
+      '<h2>' + T('Draw up the host') + '</h2>' +
+      '<p class="sub">' + T('Place your units in your half of the field.') + ' ' + T('Terrain:') + ' <b>' + terrainName(d.terrain) + '</b> · ' + T('Opponent:') + ' <b>' + esc(enemy.name) + '</b></p>' +
     '</div>' +
     '<div class="deploy-wrap">' +
       '<aside class="deploy-panel">' +
-        '<h4>Your roster <span class="deploy-count">' + placedCount + '/' + d.pieces.length + '</span></h4>' +
+        '<h4>' + T('Your roster') + ' <span class="deploy-count">' + placedCount + '/' + d.pieces.length + '</span></h4>' +
         '<div class="deploy-roster">' + rosterHtml + '</div>' +
         '<div class="deploy-actions">' +
-          '<button class="btn" data-act="deploy-auto">Auto-deploy</button>' +
-          '<button class="btn ghost" data-act="to-map">Cancel</button>' +
+          '<button class="btn" data-act="deploy-auto">' + T('Auto-deploy') + '</button>' +
+          '<button class="btn ghost" data-act="to-map">' + T('Cancel') + '</button>' +
         '</div>' +
-        '<div class="deploy-hint">Tap a unit, then tap an empty square in your half to place it. Tap a placed unit to move it.</div>' +
+        '<div class="deploy-hint">' + T('Tap a unit, then tap an empty square in your half to place it. Tap a placed unit to move it.') + '</div>' +
       '</aside>' +
       '<section class="deploy-board-col">' +
         '<div class="battle-head">' +
           '<span>' + esc(d.provName === enemy.name ? enemy.name : d.provName + ' · ' + enemy.name) + '</span>' +
-          '<span class="turn-banner">Your deployment</span>' +
+          '<span class="turn-banner">' + T('Your deployment') + '</span>' +
           '<span>' + rows + '×' + cols + '</span>' +
         '</div>' +
         '<div class="board deploy-board" style="--rows:' + rows + ';--cols:' + cols + '">' + squares + '</div>' +
         (canEngage
-          ? '<button class="btn wide" data-act="engage">Engage the enemy</button>'
-          : '<button class="btn wide" disabled>Place every unit to engage</button>') +
+          ? '<button class="btn wide" data-act="engage">' + T('Engage the enemy') + '</button>'
+          : '<button class="btn wide" disabled>' + T('Place every unit to engage') + '</button>') +
       '</section>' +
     '</div>';
   }
@@ -671,9 +688,9 @@
           let cost = CAW.terrain.cost(b.board, selCls, r, c);
           if (selP.type === 'knight') cost = Math.max(2, cost);
           const shut = cost === Infinity || (!selStep && cost > selMov);
-          html += '<span class="tcost' + (shut ? ' blocked' : '') + '" title="Cost to enter">' + (cost === Infinity ? '✕' : '×' + cost) + '</span>';
+          html += '<span class="tcost' + (shut ? ' blocked' : '') + '" title="' + T('Cost to enter') + '">' + (cost === Infinity ? '✕' : '×' + cost) + '</span>';
         }
-        if (mv && !mv.capture) html += '<span class="mcost" title="MOV spent to get here">' + mv.cost + '</span>';
+        if (mv && !mv.capture) html += '<span class="mcost" title="' + T('MOV spent to get here') + '">' + mv.cost + '</span>';
         if (r === rows - 1) html += '<span class="coord file">' + FILES[c] + '</span>';
         if (c === 0) html += '<span class="coord rank">' + (rows - r) + '</span>';
         if (p && p.obstacle) {
@@ -696,11 +713,11 @@
           html += pips(p.hp, st.maxHp);
           if (p.level > 1) html += '<span class="lvl">' + p.level + '</span>';
           if (p.buffAtk) html += '<span class="buff">+' + p.buffAtk + '</span>';
-          if (p.stunned > 0) html += '<span class="badge stun" title="Stunned">zz</span>';
-          else if (p.guard) html += '<span class="badge guard" title="Guarding">⛨</span>';
-          if (p.weak > 0) html += '<span class="badge weak" title="Shaken">▼</span>';
-          if (p.valor > 0) html += '<span class="badge valor" title="Valor: +2 ATK">🔥</span>';
-          if (p.ward > 0) html += '<span class="badge ward" title="Stoneskin: +2 DEF">◈</span>';
+          if (p.stunned > 0) html += '<span class="badge stun" title="' + T('Stunned') + '">zz</span>';
+          else if (p.guard) html += '<span class="badge guard" title="' + T('Guarding') + '">⛨</span>';
+          if (p.weak > 0) html += '<span class="badge weak" title="' + T('Shaken') + '">▼</span>';
+          if (p.valor > 0) html += '<span class="badge valor" title="' + T('Valor') + ': +2 ATK">🔥</span>';
+          if (p.ward > 0) html += '<span class="badge ward" title="' + T('Stoneskin') + ': +2 DEF">◈</span>';
         }
         html += '</button>';
       }
@@ -745,11 +762,11 @@
       let tail = t.def ? '+' + t.def + ' DEF' : (t.atk ? t.atk + ' ATK' : '');
       if (cls) {
         const cost = t.costs[cls];
-        tail = (cost === Infinity ? 'blocked' : 'cost ' + cost) + (tail ? ' · ' + tail : '');
+        tail = (cost === Infinity ? T('blocked') : T('cost {n}', { n: cost })) + (tail ? ' · ' + tail : '');
       }
       return '<span class="tl"><i class="terr t-' + id + '"></i>' + t.name + ' <small>' + tail + '</small></span>';
     }).join('');
-    const key = cls ? '<span class="tl key"><i class="kb">×2</i> cost to enter · <i class="kb dot">3</i> MOV spent to reach</span>' : '';
+    const key = cls ? '<span class="tl key"><i class="kb">×2</i> ' + T('cost to enter') + ' · <i class="kb dot">3</i> ' + T('MOV spent to reach') + '</span>' : '';
     return items ? '<div class="terr-legend">' + items + key + '</div>' : '';
   }
 
@@ -759,14 +776,14 @@
     const ab = CAW.abilities.statBonus(b, p);
     const t = CAW.terrain.info(b.board, p.r, p.c);
     const atk = [], def = [];
-    if (ab.atk) atk.push({ v: ab.atk, why: 'Passive' });
-    if (ab.def) def.push({ v: ab.def, why: 'Passive' });
+    if (ab.atk) atk.push({ v: ab.atk, why: T('Passive') });
+    if (ab.def) def.push({ v: ab.def, why: T('Passive') });
     if (t.atk) atk.push({ v: t.atk, why: t.name });
     if (t.def) def.push({ v: t.def, why: t.name });
-    if (p.guard) def.push({ v: CAW.GUARD_BONUS, why: 'Guard' });
-    if (p.weak > 0) atk.push({ v: -CAW.WEAK_PENALTY, why: 'Shaken' });
-    if (p.valor > 0) atk.push({ v: CAW.VALOR_BONUS, why: 'Valor' });
-    if (p.ward > 0) def.push({ v: CAW.WARD_BONUS, why: 'Stoneskin' });
+    if (p.guard) def.push({ v: CAW.GUARD_BONUS, why: T('Guard') });
+    if (p.weak > 0) atk.push({ v: -CAW.WEAK_PENALTY, why: T('Shaken') });
+    if (p.valor > 0) atk.push({ v: CAW.VALOR_BONUS, why: T('Valor') });
+    if (p.ward > 0) def.push({ v: CAW.WARD_BONUS, why: T('Stoneskin') });
     const sc = b.scenario;
     if (sc && sc[p.side]) {
       if (sc[p.side].atk && b.turnCount <= (sc[p.side].until || 99)) atk.push({ v: sc[p.side].atk, why: sc.name });
@@ -800,7 +817,7 @@
       if (p.type === 'knight') cost = Math.max(2, cost);
       return CAW.TERRAIN[id].name + ' ' + (cost === Infinity ? '<u>✕</u>' : '×' + cost);
     }).join(' · ');
-    return '<span class="sel-terrain">Standing on ' + here + (costs ? ' &nbsp;|&nbsp; Cost to enter (' + CAW.MOVE_CLASSES[cls] + ', MOV ' + e.st.mov + '): ' + costs : '') + '</span>';
+    return '<span class="sel-terrain">' + T('Standing on') + ' ' + here + (costs ? ' &nbsp;|&nbsp; ' + T('Cost to enter') + ' (' + CAW.MOVE_CLASSES[cls] + ', MOV ' + e.st.mov + '): ' + costs : '') + '</span>';
   }
 
   function pieceBar(b, p, enemy) {
@@ -808,28 +825,28 @@
     const st = e.st;
     const items = p.items.length
       ? p.items.map(function (id) { return CAW.ITEMS[id] ? (CAW.ITEMS[id].kind === 'relic' ? '✦ ' : '') + CAW.ITEMS[id].name : id; }).join(', ')
-      : 'no gear';
+      : T('no gear');
     const nextXp = p.level >= CAW.rules.MAX_LEVEL ? null : CAW.rules.LEVEL_XP[p.level];
     return '<div class="sel-bar' + (enemy ? ' inspect' : '') + '">' +
       '<span class="g">' + ico(p.type, p.civ, p.side) + '</span>' +
-      '<b>' + (enemy ? 'Enemy ' : '') + CAW.pieceName(p.type, p.civ) + (p.level > 1 ? ' · Lv ' + p.level : '') + '</b>' +
+      '<b>' + (enemy ? T('Enemy {p}', { p: CAW.pieceName(p.type, p.civ) }) : CAW.pieceName(p.type, p.civ)) + (p.level > 1 ? ' · ' + T('Lv') + ' ' + p.level : '') + '</b>' +
       '<span class="stat">HP ' + p.hp + '/' + st.maxHp + '</span>' +
       modChip('ATK', e.atk, e.atkMods) +
       modChip('DEF', e.def, e.defMods) +
       '<span class="stat">DMG ' + st.dmg + '</span>' +
-      '<span class="stat" title="Movement points: spent per square, by terrain">MOV ' + st.mov + '</span>' +
+      '<span class="stat" title="' + T('Movement points: spent per square, by terrain') + '">MOV ' + st.mov + '</span>' +
       '<span class="stat">XP ' + p.xp + (nextXp == null ? ' · MAX' : '/' + nextXp) + '</span>' +
       '<span class="spacer"></span>' +
       '<span class="stat" style="opacity:.55">' + esc(items) + '</span>' +
       (!enemy && CAW.abilities.canSteal(b, p)
-        ? '<button class="steal-toggle' + (S.steal ? ' on' : '') + '" data-act="steal">Steal</button>'
+        ? '<button class="steal-toggle' + (S.steal ? ' on' : '') + '" data-act="steal">' + T('Steal') + '</button>'
         : '') +
-      (enemy ? (p.stunned > 0 ? '<span class="stat warn">Stunned</span>' : '') :
+      (enemy ? (p.stunned > 0 ? '<span class="stat warn">' + T('Stunned') + '</span>' : '') :
         (p.stunned > 0
-          ? '<span class="stat warn">Stunned — cannot act</span>'
+          ? '<span class="stat warn">' + T('Stunned — cannot act') + '</span>'
           : (b.check && b.check[p.side])
-            ? '<span class="stat warn">' + (S.moves.length ? 'In check — answer the threat' : 'This piece cannot help the King') + '</span>'
-            : '<button class="guard-btn" data-act="guard" title="' + esc(CAW.ACTIONS.guard.desc) + '">⛨ Guard</button>')) +
+            ? '<span class="stat warn">' + T(S.moves.length ? 'In check — answer the threat' : 'This piece cannot help the King') + '</span>'
+            : '<button class="guard-btn" data-act="guard" title="' + esc(CAW.ACTIONS.guard.desc) + '">⛨ ' + esc(CAW.ACTIONS.guard.name) + '</button>')) +
       (!enemy ? potionButtons(b, p) : '') +
       groundLine(b, p, e) +
     '</div>';
@@ -851,7 +868,7 @@
     if (S.selected) return pieceBar(b, S.selected, false);
     const e = S.inspect;
     if (e && e.hp > 0 && e.r != null && b.board[e.r][e.c] === e) return pieceBar(b, e, true);
-    return '<div class="sel-bar"><span class="stat">Tap one of your pieces to see its moves — or an enemy to inspect it.</span></div>';
+    return '<div class="sel-bar"><span class="stat">' + T('Tap one of your pieces to see its moves — or an enemy to inspect it.') + '</span></div>';
   }
 
   function actionMenu(b) {
@@ -864,22 +881,22 @@
       const pv = CAW.rules.preview(b, atk, def, a.action.id);
       const pct = Math.round(pv.pHit * 100);
       const fx = [];
-      if (a.action.pillage) fx.push('steals if it hits');
-      if (pv.stun) fx.push('stuns');
-      if (pv.weaken) fx.push('shakes');
-      if (pv.counter > 1) fx.push('miss = -' + pv.counter + ' HP');
-      const dmgTxt = pv.dmg > 0 ? pv.dmg + ' dmg' : 'no wounds';
+      if (a.action.pillage) fx.push(T('steals if it hits'));
+      if (pv.stun) fx.push(T('stuns'));
+      if (pv.weaken) fx.push(T('shakes'));
+      if (pv.counter > 1) fx.push(T('miss = -{n} HP', { n: pv.counter }));
+      const dmgTxt = pv.dmg > 0 ? T('{n} dmg', { n: pv.dmg }) : T('no wounds');
       return '<button class="am-btn' + (a.ready ? '' : ' cooling') + '" data-act="do-action" data-action="' + a.action.id + '"' + (a.ready ? '' : ' disabled') + '>' +
         '<span class="am-icon">' + a.action.icon + '</span>' +
         '<span class="am-name">' + a.action.name + '</span>' +
-        '<span class="am-nums">' + (a.ready ? '<b>' + pct + '%</b> · ' + dmgTxt : 'ready in ' + a.cd + ' turn' + (a.cd === 1 ? '' : 's')) + '</span>' +
+        '<span class="am-nums">' + (a.ready ? '<b>' + pct + '%</b> · ' + dmgTxt : TN(a.cd, 'ready in {n} turn', 'ready in {n} turns')) + '</span>' +
         '<span class="am-desc">' + esc(a.action.desc) + (a.ready && fx.length ? ' <em>(' + fx.join(', ') + ')</em>' : '') + '</span>' +
       '</button>';
     }).join('');
     return '<div class="action-menu">' +
       '<div class="am-head"><span><b>' + CAW.pieceName(atk.type, atk.civ) + '</b> ▸ <b>' + CAW.pieceName(def.type, def.civ) + '</b>' +
-        ' <span class="stat">HP ' + def.hp + '/' + ds.maxHp + ' · DEF ' + (ds.def + CAW.abilities.statBonus(b, def).def + (def.guard ? CAW.GUARD_BONUS : 0)) + (def.guard ? ' (guarding)' : '') + '</span></span>' +
-        '<button class="mini" data-act="cancel-menu" title="Cancel">&#215;</button></div>' +
+        ' <span class="stat">HP ' + def.hp + '/' + ds.maxHp + ' · DEF ' + (ds.def + CAW.abilities.statBonus(b, def).def + (def.guard ? CAW.GUARD_BONUS : 0)) + (def.guard ? ' (' + T('guarding') + ')' : '') + '</span></span>' +
+        '<button class="mini" data-act="cancel-menu" title="' + T('Cancel') + '">&#215;</button></div>' +
       '<div class="am-grid">' + buttons + '</div></div>';
   }
 
@@ -890,8 +907,8 @@
     const bits = [];
     if (h) bits.push('<span class="sc-name" title="' + esc(t.desc) + '">⚑ ' + esc(h.title) + ' · ' + esc(h.year) + '</span>');
     if (t) bits.push('<span class="sc-twist">' + esc(t.name) + ': ' + esc(t.desc) + '</span>');
-    if (lp.gold || lp.relics.length) bits.push('<span class="sc-loot">Loot: ' + lp.gold + 'g' + (lp.relics.length ? ' +' + lp.relics.length + ' relic' : '') + '</span>');
-    bits.push('<span class="sc-pot">Potions ' + b.potionUse.player + '/' + CAW.battle.POTION_LIMITS.perBattle + '</span>');
+    if (lp.gold || lp.relics.length) bits.push('<span class="sc-loot">' + T('Loot:') + ' ' + lp.gold + 'g' + (lp.relics.length ? ' +' + TN(lp.relics.length, '{n} relic', '{n} relics') : '') + '</span>');
+    bits.push('<span class="sc-pot">' + T('Potions') + ' ' + b.potionUse.player + '/' + CAW.battle.POTION_LIMITS.perBattle + '</span>');
     return '<div class="scenario-banner">' + bits.join('') + '</div>';
   }
 
@@ -908,16 +925,16 @@
       '<p>' + sp.desc + '</p>' +
       (sp.kind === 'active'
         ? '<button class="btn small" data-act="special"' + (sp.available ? '' : ' disabled') + '>' +
-            (sp.used ? 'Spent' : (sp.available ? 'Invoke' : esc(sp.reason || 'Unavailable'))) +
+            (sp.used ? T('Spent') : (sp.available ? T('Invoke') : esc(sp.reason || T('Unavailable')))) +
           '</button>'
-        : '<span class="chip">Passive</span>') +
+        : '<span class="chip">' + T('Passive') + '</span>') +
     '</div>';
 
     const ci = CAW.commander.info(b, 'enemy');
     const commander = ci ? '<div class="ability-card commander-card" style="--civ:' + ci.civ.color + '">' +
       '<h4>' + ci.icon + ' ' + esc(ci.king) + '</h4>' +
       '<p><b>' + esc(ci.action) + '</b> — ' + esc(ci.desc) + '</p>' +
-      '<span class="chip">' + (ci.available ? ci.left + ' gambit' + (ci.left === 1 ? '' : 's') + ' left' : esc(ci.reason)) + '</span>' +
+      '<span class="chip">' + (ci.available ? TN(ci.left, '{n} gambit left', '{n} gambits left') : esc(ci.reason)) + '</span>' +
     '</div>' : '';
 
     const logItems = b.log.slice(-16).slice().reverse().map(function (l) {
@@ -926,7 +943,7 @@
 
     return '<div class="battle-wrap">' +
       '<aside class="panel army-panel">' +
-        '<h4>Your host · ' + pc.name + '</h4>' +
+        '<h4>' + T('Your host') + ' · ' + pc.name + '</h4>' +
         '<div class="army-list">' + armyRows(playerPieces) + '</div>' +
       '</aside>' +
       '<section class="board-col">' +
@@ -934,9 +951,9 @@
           '<span>' + ec.name + '</span>' +
           '<span class="turn-banner' + (b.turn === 'enemy' ? ' enemy' : '') + (b.check && b.check[b.turn] ? ' incheck' : '') + '">' +
             (b.check && b.check[b.turn]
-              ? (b.turn === 'player' ? '♚ CHECK — save your King' : 'Enemy King in check')
-              : (b.turn === 'player' ? 'Your move' : 'Enemy moves')) + '</span>' +
-          '<span>Turn ' + b.turnCount + '</span>' +
+              ? (b.turn === 'player' ? '♚ ' + T('CHECK — save your King') : T('Enemy King in check'))
+              : T(b.turn === 'player' ? 'Your move' : 'Enemy moves')) + '</span>' +
+          '<span>' + T('Turn {n}', { n: b.turnCount }) + '</span>' +
         '</div>' +
         scenarioBanner(b) +
         boardHtml(b) +
@@ -944,13 +961,13 @@
       '</section>' +
       '<aside class="panel side-panel">' +
         '<div>' +
-          '<h4>Enemy host · ' + ec.name + '</h4>' +
+          '<h4>' + T('Enemy host') + ' · ' + ec.name + '</h4>' +
           '<div class="army-list">' + armyRows(enemyPieces) + '</div>' +
         '</div>' +
         commander +
         ability +
         '<div>' +
-          '<h4>Chronicle</h4>' +
+          '<h4>' + T('Chronicle') + '</h4>' +
           '<div class="log">' + logItems + '</div>' +
         '</div>' +
       '</aside>' +
@@ -970,13 +987,13 @@
     const act = d.action || CAW.ACTIONS.strike;
     const atkShown = d.aScore - d.aRoll - CAW.rules.DICE.initiative;
     const defShown = d.dScore - d.dRoll;
-    const verdict = d.steal ? 'CHARMED' : (d.hit ? (d.crit ? 'CRITICAL HIT' : 'HIT') : (d.fumble ? 'FUMBLE' : 'REPELLED'));
+    const verdict = T(d.steal ? 'CHARMED' : (d.hit ? (d.crit ? 'CRITICAL HIT' : 'HIT') : (d.fumble ? 'FUMBLE' : 'REPELLED')));
     const detail = d.steal
-      ? CAW.pieceName(def.type, def.civ) + ' joins your banner'
+      ? T('{p} joins your banner', { p: CAW.pieceName(def.type, def.civ) })
       : (d.hit
-          ? (d.damage > 0 ? CAW.pieceName(def.type, def.civ) + ' takes ' + d.damage + ' damage' : 'No wound')
-            + (d.stun ? ' · stunned' : '') + (d.weaken ? ' · shaken' : '')
-          : CAW.pieceName(a.type, a.civ) + ' takes ' + d.counter + ' wound' + (d.counter === 1 ? '' : 's'));
+          ? (d.damage > 0 ? T('{p} takes {n} damage', { p: CAW.pieceName(def.type, def.civ), n: d.damage }) : T('No wound'))
+            + (d.stun ? ' · ' + T('stunned') : '') + (d.weaken ? ' · ' + T('shaken') : '')
+          : TN(d.counter, '{p} takes {n} wound', '{p} takes {n} wounds', { p: CAW.pieceName(a.type, a.civ) }));
     const mods = [].concat(d.aMods ? d.aMods.notes : [], d.dMods ? d.dMods.notes : [], d.notes || []).join(' · ');
 
     modalEl.innerHTML = '<div class="modal-backdrop"><div class="duel-card ' + (d.hit ? 'good' : 'bad') + '">' +
@@ -990,7 +1007,7 @@
       '<div class="duel-mid">' +
         '<div class="act-name">' + act.icon + ' ' + act.name + '</div>' +
         '<div class="verdict">' + verdict + '</div>' +
-        '<div class="vs">versus</div>' +
+        '<div class="vs">' + T('versus') + '</div>' +
         '<div class="detail">' + detail + '</div>' +
         (mods ? '<div class="detail" style="opacity:.6">' + esc(mods) + '</div>' : '') +
       '</div>' +
@@ -1060,7 +1077,7 @@
       const leveled = beforeR && r.level > beforeR.level;
       return '<div class="loot-piece">' +
         '<span class="loot-glyph">' + ico(r.type, camp.civId) + '</span>' +
-        '<span class="loot-name">' + CAW.pieceName(r.type, camp.civId) + (leveled ? ' <span class="loot-levelup">Lv ' + r.level + '!</span>' : '') + '</span>' +
+        '<span class="loot-name">' + CAW.pieceName(r.type, camp.civId) + (leveled ? ' <span class="loot-levelup">' + T('Lv') + ' ' + r.level + '!</span>' : '') + '</span>' +
         '<span class="loot-xp">+' + xpGained + ' XP</span>' +
         '</div>';
     }).join('');
@@ -1069,31 +1086,31 @@
     const itemsHtml = plunder.length
       ? plunder.map(function (x) {
           const it = CAW.ITEMS[x.id];
-          return '<span class="loot-item relic">✦ ' + esc(it.name) + ' <small>(' + esc(it.desc) + ') — taken from their ' + CAW.PIECES[x.type].name + '</small></span>';
+          return '<span class="loot-item relic">✦ ' + esc(it.name) + ' <small>(' + esc(it.desc) + ') — ' + T('taken from their {p}', { p: CAW.PIECES[x.type].name }) + '</small></span>';
         }).join('')
-      : '<span class="loot-item">The enemy carried no relics.</span>';
+      : '<span class="loot-item">' + T('The enemy carried no relics.') + '</span>';
     const lostHtml = (res.lostRelics || []).length
-      ? '<h4>Lost with the fallen</h4><div class="loot-items">' + res.lostRelics.map(function (x) {
-          return '<span class="loot-item lost">' + esc(CAW.ITEMS[x.id].name) + ' <small>— fell with your ' + CAW.PIECES[x.type].name + '</small></span>';
+      ? '<h4>' + T('Lost with the fallen') + '</h4><div class="loot-items">' + res.lostRelics.map(function (x) {
+          return '<span class="loot-item lost">' + esc(CAW.ITEMS[x.id].name) + ' <small>— ' + T('fell with your {p}', { p: CAW.PIECES[x.type].name }) + '</small></span>';
         }).join('') + '</div>'
       : '';
 
     modal('<div class="loot-modal">' +
-      '<div class="loot-hero"><h2>Victory — Spoils of War</h2></div>' +
+      '<div class="loot-hero"><h2>' + T('Victory — Spoils of War') + '</h2></div>' +
       '<div class="loot-grid">' +
-        '<div class="loot-stat"><b>+' + res.reward + '</b><span>Gold</span></div>' +
-        '<div class="loot-stat"><b>+' + totalXp + '</b><span>XP total</span></div>' +
-        '<div class="loot-stat"><b>' + levelUps.length + '</b><span>Level ups</span></div>' +
+        '<div class="loot-stat"><b>+' + res.reward + '</b><span>' + T('Gold') + '</span></div>' +
+        '<div class="loot-stat"><b>+' + totalXp + '</b><span>' + T('XP total') + '</span></div>' +
+        '<div class="loot-stat"><b>' + levelUps.length + '</b><span>' + T('Level ups') + '</span></div>' +
       '</div>' +
-      '<h4>Your host</h4>' +
+      '<h4>' + T('Your host') + '</h4>' +
       '<div class="loot-roster">' + rosterHtml + '</div>' +
       ((res.stolenGold || res.stashRelics.length || res.robbedGold)
-        ? '<h4>Raids</h4><div class="loot-items"><span class="loot-item">Gold snatched: <b>' + res.stolenGold + '</b>' + (res.robbedGold ? ' · stolen from you: ' + res.robbedGold : '') +
-          (res.stashRelics.length ? ' · relics carried home: ' + res.stashRelics.length : '') + '</span></div>' : '') +
-      '<h4>Relics plundered</h4>' +
+        ? '<h4>' + T('Raids') + '</h4><div class="loot-items"><span class="loot-item">' + T('Gold snatched:') + ' <b>' + res.stolenGold + '</b>' + (res.robbedGold ? ' · ' + T('stolen from you:') + ' ' + res.robbedGold : '') +
+          (res.stashRelics.length ? ' · ' + T('relics carried home:') + ' ' + res.stashRelics.length : '') + '</span></div>' : '') +
+      '<h4>' + T('Relics plundered') + '</h4>' +
       '<div class="loot-items">' + itemsHtml + '</div>' + lostHtml +
-      (plunder.length ? '<p class="hint">Equip them at the quartermaster (✦) in your war camp.</p>' : '') +
-      '<button class="btn wide" data-act="loot-continue">Continue</button>' +
+      (plunder.length ? '<p class="hint">' + T('Equip them at the quartermaster (✦) in your war camp.') + '</p>' : '') +
+      '<button class="btn wide" data-act="loot-continue">' + T('Continue') + '</button>' +
     '</div>');
     S.lootOnClose = onClose;
   }
@@ -1102,42 +1119,42 @@
   function showResult(res) {
     if (res.won && res.campaignComplete) {
       modal('<div class="result-hero"><div class="sigil">' + CAW.PIECES.king.glyph + '</div>' +
-        '<h3>Master of the World</h3>' +
-        '<p class="sub">Every host has bent the knee. Your name will outlive stone.</p></div>' +
+        '<h3>' + T('Master of the World') + '</h3>' +
+        '<p class="sub">' + T('Every host has bent the knee. Your name will outlive stone.') + '</p></div>' +
         '<div class="result-grid">' +
-          '<div class="result-stat"><b>' + (S.camp ? S.camp.battles : 0) + '</b><span>Battles</span></div>' +
-          '<div class="result-stat"><b>' + (S.camp ? S.camp.gold : 0) + '</b><span>Gold</span></div>' +
+          '<div class="result-stat"><b>' + (S.camp ? S.camp.battles : 0) + '</b><span>' + T('Battles') + '</span></div>' +
+          '<div class="result-stat"><b>' + (S.camp ? S.camp.gold : 0) + '</b><span>' + T('Gold') + '</span></div>' +
         '</div>' +
-        '<button class="btn wide" data-act="to-title">Begin a new tale</button>');
+        '<button class="btn wide" data-act="to-title">' + T('Begin a new tale') + '</button>');
       return;
     }
     if (res.won) {
       const civ = CAW.CIVS[res.enemyCiv];
       const mate = res.endReason === 'checkmate';
-      const line = (mate ? 'Checkmate! ' : '') + (res.civDefeated
-        ? civ.name + ' has lost its capital. ' + civ.king + ' yields — the remaining ' + civ.name + ' lands are leaderless.'
-        : esc(res.provName) + ' is yours. New roads open through the fog.');
-      modal(histBlock(res.provId, true).replace('<div class="hist-block">', '<div class="hist-block epilogue"><p class="hist-label">Epilogue — what history says</p>') +
+      const provName = esc(CAW.WORLD.byId[res.provId] ? CAW.WORLD.byId[res.provId].name : res.provName);
+      const line = (mate ? T('Checkmate!') + ' ' : '') + (res.civDefeated
+        ? T('{civ} has lost its capital. {king} yields — the remaining lands of {civ} are leaderless.', { civ: civ.name, king: civ.king })
+        : T('{prov} is yours. New roads open through the fog.', { prov: provName }));
+      modal(histBlock(res.provId, true).replace('<div class="hist-block">', '<div class="hist-block epilogue"><p class="hist-label">' + T('Epilogue — what history says') + '</p>') +
         '<div class="result-hero"><div class="sigil" style="color:' + civ.color + '">⚔</div>' +
-        '<h3>' + (res.civDefeated ? civ.name + ' falls' : esc(res.provName) + ' conquered') + '</h3>' +
+        '<h3>' + (res.civDefeated ? T('{civ} falls', { civ: civ.name }) : T('{prov} conquered', { prov: provName })) + '</h3>' +
         '<p class="sub">' + line + '</p></div>' +
         '<div class="result-grid">' +
-          '<div class="result-stat"><b>+' + res.reward + '</b><span>Gold</span></div>' +
-          '<div class="result-stat"><b>' + res.survivors + '</b><span>Survivors</span></div>' +
-          '<div class="result-stat"><b>' + CAW.campaign.ownedCount(S.camp) + '/' + CAW.WORLD.provinces.length + '</b><span>Provinces</span></div>' +
+          '<div class="result-stat"><b>+' + res.reward + '</b><span>' + T('Gold') + '</span></div>' +
+          '<div class="result-stat"><b>' + res.survivors + '</b><span>' + T('Survivors') + '</span></div>' +
+          '<div class="result-stat"><b>' + CAW.campaign.ownedCount(S.camp) + '/' + CAW.WORLD.provinces.length + '</b><span>' + T('Provinces') + '</span></div>' +
         '</div>' +
-        '<button class="btn wide" data-act="to-map">Return to camp</button>');
+        '<button class="btn wide" data-act="to-map">' + T('Return to camp') + '</button>');
       return;
     }
     modal('<div class="result-hero"><div class="sigil" style="color:#b3392c">☠</div>' +
-      '<h3>' + (res.draw ? 'Deadlock' : (res.endReason === 'checkmate' ? 'Checkmated' : 'Defeat')) + '</h3>' +
-      '<p class="sub">' + (res.draw ? 'Neither host can break the other. The war grinds on.' : (res.endReason === 'checkmate' ? 'Your King had no escape. What remains of your host limps home.' : 'The field is lost. What remains of your host limps home.')) + '</p>' +
-        (res.relief ? '<p class="relief-note">Your homeland will send <b>' + res.relief.amount + ' gold</b> in about <b>' +
-          (Math.floor(res.relief.waitMin / 60) + 'h ' + String(res.relief.waitMin % 60).padStart(2, '0') + 'm') +
-          '</b> of real time. Come back then.</p>' : '') + '</div>' +
-      '<div class="result-grid"><div class="result-stat"><b>' + res.survivors + '</b><span>Survivors</span></div></div>' +
-      '<p class="sub">Survivors keep their experience. Replace the fallen and march again.</p>' +
-      '<button class="btn wide" data-act="to-map">Return to camp</button>');
+      '<h3>' + T(res.draw ? 'Deadlock' : (res.endReason === 'checkmate' ? 'Checkmated' : 'Defeat')) + '</h3>' +
+      '<p class="sub">' + T(res.draw ? 'Neither host can break the other. The war grinds on.' : (res.endReason === 'checkmate' ? 'Your King had no escape. What remains of your host limps home.' : 'The field is lost. What remains of your host limps home.')) + '</p>' +
+        (res.relief ? '<p class="relief-note">' + T('Your homeland will send <b>{n} gold</b> in about <b>{time}</b> of real time. Come back then.', { n: res.relief.amount,
+          time: Math.floor(res.relief.waitMin / 60) + 'h ' + String(res.relief.waitMin % 60).padStart(2, '0') + 'm' }) + '</p>' : '') + '</div>' +
+      '<div class="result-grid"><div class="result-stat"><b>' + res.survivors + '</b><span>' + T('Survivors') + '</span></div></div>' +
+      '<p class="sub">' + T('Survivors keep their experience. Replace the fallen and march again.') + '</p>' +
+      '<button class="btn wide" data-act="to-map">' + T('Return to camp') + '</button>');
   }
 
   /* ------------------------------------------------------------ flow */
@@ -1150,20 +1167,20 @@
       '<div class="lore-content">' +
         '<h2>' + c.name + '</h2>' +
         '<p class="lore-epithet">' + c.epithet + '</p>' +
-        '<p class="lore-leader"><b>' + c.king + '</b> · ' + c.kingTitle + '</p>' +
+        '<p class="lore-leader"><b>' + esc(c.king) + '</b> · ' + esc(c.kingTitle) + '</p>' +
         '<p class="lore-text">' + esc(c.lore) + '</p>' +
         '<p class="lore-motto">“' + c.motto + '”</p>' +
       '</div>' +
-      '<button class="btn wide" data-act="accept-lore">Lead '+ c.name + '</button>' +
+      '<button class="btn wide" data-act="accept-lore">' + T('Lead {civ}', { civ: c.name }) + '</button>' +
     '</div>');
   }
 
   /* ------------------------------------------------------------ deployment */
   function startDeploy(id) {
     id = id || S.selProv;
-    if (!id || !CAW.campaign.canAttack(S.camp, id)) { toast('Choose a bordering province first.'); return; }
+    if (!id || !CAW.campaign.canAttack(S.camp, id)) { toast(T('Choose a bordering province first.')); return; }
     if (!S.camp.roster.some(function (r) { return r.type === 'king'; })) {
-      toast('Recruit a King before you march.');
+      toast(T('Recruit a King before you march.'));
       return;
     }
     const cfg = CAW.campaign.battleConfig(S.camp, id);
@@ -1225,8 +1242,8 @@
     const d = S.deploy;
     if (!d) return;
     const placedUuids = Object.keys(d.placements);
-    if (placedUuids.length !== d.pieces.length) { toast('Place every unit before engaging.'); return; }
-    if (!d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; })) { toast('Your King must be deployed.'); return; }
+    if (placedUuids.length !== d.pieces.length) { toast(T('Place every unit before engaging.')); return; }
+    if (!d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; })) { toast(T('Your King must be deployed.')); return; }
 
     const camp = S.camp;
     const playerDeploy = placedUuids.map(function (uid) {
@@ -1234,7 +1251,7 @@
       return { uid: uid, r: pos.r, c: pos.c };
     });
     const b = CAW.campaign.startBattle(camp, d.provId, playerDeploy);
-    if (!b) { toast('That province can no longer be attacked.'); S.deploy = null; S.view = 'map'; render(); return; }
+    if (!b) { toast(T('That province can no longer be attacked.')); S.deploy = null; S.view = 'map'; render(); return; }
     S.battle = b;
     S.deploy = null;
     S.view = 'battle';
@@ -1315,7 +1332,7 @@
       S.inspect = null;
       S.selected = piece;
       S.moves = CAW.check.legalMoves(b, piece);
-      if (!S.moves.length && b.check && b.check[piece.side]) toast('That piece cannot answer the check.');
+      if (!S.moves.length && b.check && b.check[piece.side]) toast(T('That piece cannot answer the check.'));
       S.steal = false;
       render();
       return;
@@ -1347,7 +1364,7 @@
     render();
 
     if (!res.ok) {
-      toast(res.error || 'Illegal move.');
+      toast(res.error || T('Illegal move.'));
       S.busy = false;
       render();
       return;
@@ -1377,7 +1394,7 @@
         '<small>HP ' + st.maxHp + ' · ATK ' + st.atk + ' · DEF ' + st.def + ' · MOV ' + st.mov + '</small></button>';
     }).join('');
     modalEl.innerHTML = '<div class="modal-backdrop"><div class="modal promo-modal">' +
-      '<h3>Promotion</h3><p class="hint">Your Pawn reached the far rank. What does it become?</p>' +
+      '<h3>' + T('Promotion') + '</h3><p class="hint">' + T('Your Pawn reached the far rank. What does it become?') + '</p>' +
       '<div class="promo-grid">' + opts + '</div></div></div>';
   }
 
@@ -1434,7 +1451,7 @@
       '<p class="cm-action">' + res.icon + ' ' + esc(res.action) + '</p>' +
       '<p class="cm-quote">“' + esc(res.quote) + '”</p>' +
       '<p class="cm-effect">' + esc(res.effect) + '</p>' +
-      '<button class="btn wide" data-act="commander-ok">Hold the line</button>' +
+      '<button class="btn wide" data-act="commander-ok">' + T('Hold the line') + '</button>' +
     '</div>');
   }
   function commanderDone() {
@@ -1518,43 +1535,43 @@
       ? camp.armory.map(function (id) {
           const it = CAW.ITEMS[id];
           return '<button class="relic-opt relic" data-act="equip-relic" data-uid="' + uid + '" data-item="' + id + '">' +
-            '<b>✦ ' + it.name + '</b><span>' + it.desc + '</span><i>Equip</i></button>';
+            '<b>✦ ' + esc(it.name) + '</b><span>' + esc(it.desc) + '</span><i>' + T('Equip') + '</i></button>';
         }).join('')
-      : '<p class="hint">Your armory is empty. Relics are never sold — they are taken from enemies who carry them. Scout a province to see what its defenders hold.</p>';
+      : '<p class="hint">' + T('Your armory is empty. Relics are never sold — they are taken from enemies who carry them. Scout a province to see what its defenders hold.') + '</p>';
 
     const gear = CAW.GEAR_ORDER.map(function (id) {
       const it = CAW.ITEMS[id];
       const fits = !it.only || it.only.indexOf(r.type) >= 0;
       const can = camp.gold >= it.cost && !hasGear && fits;
       return '<button class="relic-opt" data-act="buy-item" data-uid="' + uid + '" data-item="' + id + '"' + (can ? '' : ' disabled') + '>' +
-        '<b>' + it.name + '</b><span>' + (fits ? it.desc : 'does not suit a ' + base.name) + '</span><i>' + it.cost + 'g</i></button>';
+        '<b>' + esc(it.name) + '</b><span>' + esc(fits ? it.desc : T('does not suit a {p}', { p: base.name })) + '</span><i>' + it.cost + 'g</i></button>';
     }).join('');
 
-    modal('<h3>Quartermaster</h3>' +
-      '<p class="hint">' + base.name + ' · Lv ' + r.level + ' — carries ' + itemChips(r.items) + '</p>' +
-      (carried.length ? '<button class="btn ghost small" data-act="unequip-relic" data-uid="' + uid + '">Stow relic in armory</button>' : '') +
-      '<h4 class="shop-title">Relics from your armory <small>(free — spoils of war)</small></h4>' +
+    modal('<h3>' + T('Quartermaster') + '</h3>' +
+      '<p class="hint">' + CAW.pieceName(r.type, camp.civId) + ' · ' + T('Lv') + ' ' + r.level + ' — ' + T('carries') + ' ' + itemChips(r.items) + '</p>' +
+      (carried.length ? '<button class="btn ghost small" data-act="unequip-relic" data-uid="' + uid + '">' + T('Stow relic in armory') + '</button>' : '') +
+      '<h4 class="shop-title">' + T('Relics from your armory') + ' <small>(' + T('free — spoils of war') + ')</small></h4>' +
       '<div class="relic-grid">' + relics + '</div>' +
-      '<h4 class="shop-title">Plain gear <small>(' + (hasGear ? 'already carrying gear' : 'one per piece') + ')</small></h4>' +
+      '<h4 class="shop-title">' + T('Weapons and gear') + ' <small>(' + T(hasGear ? 'already carrying gear' : 'one per piece') + ')</small></h4>' +
       '<div class="relic-grid">' + gear + '</div>' +
-      '<button class="btn ghost wide" data-act="close">Close</button>');
+      '<button class="btn ghost wide" data-act="close">' + T('Close') + '</button>');
   }
 
   function showHelp() {
-    modal('<h3>How the war is fought</h3>' +
-      '<p><b>It is chess — until steel meets steel.</b> Pieces keep their chess geometry (no castling, no en passant). A Pawn that reaches the far rank is promoted: you choose its new rank.</p>' +
-      '<p><b>Movement points (MOV).</b> Each piece has MOV: every square costs points by terrain, so a Queen no longer crosses the board in one go. <b>Forest, hills, mountains and marsh</b> cost more (cavalry and heavy foot hate them) and some are impassable. Slow ground also protects: forest and hills give +1 DEF, mountains +2. Select a piece to see each square\'s cost and the ground\'s effect. Levels 3 and 8 add MOV; Light Boots add +1.</p>' +
-      '<p><b>Check and checkmate.</b> If an enemy piece could strike your King next turn, you are in <b>check</b>: you must move the King, block the line, or strike down the attacker with a blow that can kill it. A piece may never leave your King exposed (pins). No legal answer is <b>checkmate</b> — you lose at once. The same goes for the enemy.</p>' +
-      '<p><b>Choose how to fight.</b> Select a piece, then tap an enemy: a command menu offers every attack it knows, with exact hit chance and damage. Powerful moves go on cooldown. <b>Guard</b> spends your turn for +3 DEF (not while in check).</p>' +
-      '<p><b>Less luck, more skill.</b> Both sides roll <b>2d6</b> (a bell curve). The attacker adds ATK + 2, the defender adds DEF (plus ground); higher wins, ties go to the defender. Double six is a critical (double damage); double one always fails. Damage is fixed — only the hit is rolled.</p>' +
-      '<p><b>Wounds and statuses.</b> A hit deals DMG in wounds. A miss costs the attacker wounds. <b>Stunned</b> pieces lose a turn; <b>shaken</b> pieces fight at -2 ATK.</p>' +
-      '<p><b>The world is fogged.</b> Provinces beside your realm are <i>sighted</i> — you see the land, not the foe. Pay scouts to learn who holds it, or march blind. Take a rival\'s capital to topple it; take them all to rule the world.</p>' +
-      '<p><b>Gear and relics.</b> Gold buys only plain gear (+1 to one stat, one per piece). <b>Relics</b> are powerful and never sold: enemy leaders carry them, and you take them when you win — but a relic dies with its bearer.</p>' +
-      '<p><b>Experience.</b> Felling a piece grants its worth in XP. At 4, 10 and 18 XP a piece reaches levels 2, 3 and 4.</p>' +
-      '<p><b>Difficulty.</b> Chosen when a campaign begins: <i>Recruit</i>, <i>Legionary</i>, <i>Centurion</i> or <i>Imperator</i>. It sets your starting gold, the size and veterancy of enemy garrisons, the spoils of conquest, how sharply the enemy plays and how often its rulers strike.</p>' +
-      '<p><b>Rulers at their capitals.</b> March on a capital and its ruler — Caesar, Cleopatra, Boudica, Alexander, Cyrus or Himiko — defends it in person, spending an enemy turn on a signature gambit once per battle (twice on Imperator). Slay or mate the ruler and the gambit dies with them.</p>' +
-      '<p><b>Victory.</b> Checkmate the enemy King, slay him, or leave the enemy with no pieces.</p>' +
-      '<button class="btn wide" data-act="close">Understood</button>');
+    modal('<h3>' + T('How the war is fought') + '</h3>' +
+      '<p>' + T('<b>It is chess — until steel meets steel.</b> Pieces keep their chess geometry (no castling, no en passant). A Pawn that reaches the far rank is promoted: you choose its new rank.') + '</p>' +
+      '<p>' + T('<b>Movement points (MOV).</b> Each piece has MOV: every square costs points by terrain, so a Queen no longer crosses the board in one go. <b>Forest, hills, mountains and marsh</b> cost more (cavalry and heavy foot hate them) and some are impassable. Slow ground also protects: forest and hills give +1 DEF, mountains +2. Select a piece to see each square\'s cost and the ground\'s effect. Levels 3 and 8 add MOV; Light Boots add +1.') + '</p>' +
+      '<p>' + T('<b>Check and checkmate.</b> If an enemy piece could strike your King next turn, you are in <b>check</b>: you must move the King, block the line, or strike down the attacker with a blow that can kill it. A piece may never leave your King exposed (pins). No legal answer is <b>checkmate</b> — you lose at once. The same goes for the enemy.') + '</p>' +
+      '<p>' + T('<b>Choose how to fight.</b> Select a piece, then tap an enemy: a command menu offers every attack it knows, with exact hit chance and damage. Powerful moves go on cooldown. <b>Guard</b> spends your turn for +3 DEF (not while in check).') + '</p>' +
+      '<p>' + T('<b>Less luck, more skill.</b> Both sides roll <b>2d6</b> (a bell curve). The attacker adds ATK + 2, the defender adds DEF (plus ground); higher wins, ties go to the defender. Double six is a critical (double damage); double one always fails. Damage is fixed — only the hit is rolled.') + '</p>' +
+      '<p>' + T('<b>Wounds and statuses.</b> A hit deals DMG in wounds. A miss costs the attacker wounds. <b>Stunned</b> pieces lose a turn; <b>shaken</b> pieces fight at -2 ATK.') + '</p>' +
+      '<p>' + T('<b>The world is fogged.</b> Provinces beside your realm are <i>sighted</i> — you see the land, not the foe. Pay scouts to learn who holds it, or march blind. Take a rival\'s capital to topple it; take them all to rule the world.') + '</p>' +
+      '<p>' + T('<b>Gear and relics.</b> Gold buys plain weapons and gear: modest bonuses, some with a trade-off or only for certain pieces, one per piece. <b>Relics</b> are powerful and never sold: enemy leaders carry them, and you take them when you win — but a relic dies with its bearer.') + '</p>' +
+      '<p>' + T('<b>Experience.</b> Felling a piece grants its worth in XP. At 4, 10 and 18 XP a piece reaches levels 2, 3 and 4.') + '</p>' +
+      '<p>' + T('<b>Difficulty.</b> Chosen when a campaign begins: <i>Recruit</i>, <i>Legionary</i>, <i>Centurion</i> or <i>Imperator</i>. It sets your starting gold, the size and veterancy of enemy garrisons, the spoils of conquest, how sharply the enemy plays and how often its rulers strike.') + '</p>' +
+      '<p>' + T('<b>Rulers at their capitals.</b> March on a capital and its ruler — Caesar, Cleopatra, Boudica, Alexander, Cyrus or Himiko — defends it in person, spending an enemy turn on a signature gambit once per battle (twice on Imperator). Slay or mate the ruler and the gambit dies with them.') + '</p>' +
+      '<p>' + T('<b>Victory.</b> Checkmate the enemy King, slay him, or leave the enemy with no pieces.') + '</p>' +
+      '<button class="btn wide" data-act="close">' + T('Understood') + '</button>');
   }
 
   function onClick(ev) {
@@ -1596,13 +1613,15 @@
     if (act === 'commander-ok') { commanderDone(); return; }
     if (act === 'continue') {
       const c = loadSave();
-      if (!c) { toast('No saved campaign found.'); return; }
+      if (!c) { toast(T('No saved campaign found.')); return; }
       S.camp = c;
       S.view = 'map';
       render();
       return;
     }
     if (act === 'help') { showHelp(); return; }
+    if (act === 'lang') { showLanguages(); return; }
+    if (act === 'set-lang') { CAW.i18n.set(t.getAttribute('data-lang'), true); closeModal(); render(); return; }
     if (act === 'close') { closeModal(); return; }
     if (act === 'loot-continue') {
       closeModal();
@@ -1622,13 +1641,13 @@
     if (act === 'buy-item') {
       const r = CAW.campaign.buyItem(S.camp, t.getAttribute('data-uid'), t.getAttribute('data-item'));
       if (!r.ok) { toast(r.error); return; }
-      closeModal(); save(); render(); toast('Gear bought and equipped.');
+      closeModal(); save(); render(); toast(T('Gear bought and equipped.'));
       return;
     }
     if (act === 'equip-relic') {
       const r = CAW.campaign.equipRelic(S.camp, t.getAttribute('data-uid'), t.getAttribute('data-item'));
       if (!r.ok) { toast(r.error); return; }
-      closeModal(); save(); render(); toast(r.swapped ? 'Relics swapped.' : 'Relic equipped.');
+      closeModal(); save(); render(); toast(T(r.swapped ? 'Relics swapped.' : 'Relic equipped.'));
       return;
     }
     if (act === 'unequip-relic') {
@@ -1640,7 +1659,7 @@
     if (act === 'dismiss') {
       const uid = t.getAttribute('data-uid');
       const row = S.camp.roster.find(function (x) { return x.uid === uid; });
-      if (row && !window.confirm('Dismiss this ' + CAW.PIECES[row.type].name + '?')) return;
+      if (row && !window.confirm(T('Dismiss this {p}?', { p: CAW.pieceName(row.type, S.camp.civId) }))) return;
       const r = CAW.campaign.dismiss(S.camp, uid);
       if (!r.ok) toast(r.error); else { save(); render(); }
       return;
@@ -1649,7 +1668,7 @@
       const r = CAW.campaign.collectRelief(S.camp);
       if (!r.ok) { toast(r.error); return; }
       S.reliefSeen = false;
-      save(); render(); toast('+' + r.amount + ' gold from home.');
+      save(); render(); toast(T('+{n} gold from home.', { n: r.amount }));
       return;
     }
     if (act === 'promote') {
@@ -1662,7 +1681,7 @@
     if (act === 'scout') {
       const r = CAW.campaign.scout(S.camp, t.getAttribute('data-id'));
       if (!r.ok) { toast(r.error); return; }
-      save(); render(); toast('Scouts return with word of the enemy.');
+      save(); render(); toast(T('Scouts return with word of the enemy.'));
       return;
     }
     if (act === 'fight') { startDeploy(t.getAttribute('data-id')); return; }
@@ -1683,7 +1702,7 @@
     if (act === 'codex-open') {
       const id = t.getAttribute('data-id');
       modal('<div class="brief-modal">' + histBlock(id, true) + '<div class="twist-card"><b>' + esc(CAW.HISTORY[id].twist.name) + '</b><p>' + esc(CAW.HISTORY[id].twist.desc) + '</p></div>' +
-        '<button class="btn wide" data-act="codex">Back to the Chronicle</button></div>');
+        '<button class="btn wide" data-act="codex">' + T('Back to the Chronicle') + '</button></div>');
       return;
     }
     if (act === 'deploy-auto') { autoDeploy(); render(); return; }
@@ -1726,6 +1745,8 @@
     el.title = CAW.audio && CAW.audio.muted ? 'Music off' : 'Music on';
   }
   function render() {
+    document.documentElement.style.setProperty('--chosen-label', JSON.stringify(T('Chosen').toUpperCase()));
+    document.documentElement.lang = CAW.i18n.lang;
     if (CAW.audio) {
       if (S.moodView !== S.view) { S.moodView = S.view; CAW.audio.setMood(S.view === 'battle' ? 'battle' : 'camp', audioCiv()); }
       updateSoundBtn();
@@ -1769,7 +1790,7 @@
       return;
     }
     backArmedAt = now;
-    toast(S.view === 'battle' ? 'Press Back again to quit — this battle will be lost.' : 'Press Back again to quit.');
+    toast(T(S.view === 'battle' ? 'Press Back again to quit — this battle will be lost.' : 'Press Back again to quit.'));
   }
   try {
     const cap = window.Capacitor;
@@ -1780,6 +1801,8 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () { if (S.view === 'map') render(); }, 150);
   });
+
+  CAW.i18n.set(CAW.i18n.detect());
 
   // Debug handle: handy from the console and for preview/screenshot pages.
   window.CAW_UI = { state: S, showDuel: showDuel, render: render, finishBattle: finishBattle };

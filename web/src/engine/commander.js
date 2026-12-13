@@ -20,8 +20,8 @@
     const kingAlive = living(b, side).some(function (p) { return p.type === 'king'; });
     const left = Math.max(0, st.uses - st.used);
     let reason = '';
-    if (!kingAlive) reason = civ.king + ' has fallen';
-    else if (!left) reason = 'Already unleashed';
+    if (!kingAlive) reason = CAW.t('{king} has fallen', { king: civ.king });
+    else if (!left) reason = CAW.t('Already unleashed');
     return {
       civId: st.civ, civ: civ, king: civ.king, title: civ.kingTitle,
       action: data.action, icon: data.icon, quote: data.quote, desc: data.desc,
@@ -61,17 +61,17 @@
       // Set during the commander's own turn: the counter ticks once as that turn ends,
       // leaving Valor for its next 2 turns.
       mine.forEach(function (p) { p.valor = Math.max(p.valor || 0, 3); });
-      return mine.length + ' Roman piece' + (mine.length === 1 ? '' : 's') + ' surge with Valor (+' + CAW.VALOR_BONUS + ' ATK).';
+      return CAW.tn(mine.length, '{n} Roman piece surges with Valor (+{b} ATK).', '{n} Roman pieces surge with Valor (+{b} ATK).', { b: CAW.VALOR_BONUS });
     },
     egypt: function (b, side) {
       const victim = living(b, foeOf(side)).filter(function (f) { return f.type !== 'king'; })
         .sort(function (a, c) { return CAW.PIECES[c.type].cost - CAW.PIECES[a.type].cost || c.hp - a.hp; })[0];
-      if (!victim) return 'The asp finds no worthy prey.';
+      if (!victim) return CAW.t('The asp finds no worthy prey.');
       const lost = Math.max(0, Math.min(2, victim.hp - 1));
       victim.hp -= lost;
       victim.stunned = Math.max(victim.stunned || 0, 1);
       victim.guard = false;
-      return name(victim) + ' is bitten by the asp: -' + lost + ' HP and stunned.';
+      return CAW.t('{p} is bitten by the asp: -{n} HP and stunned.', { p: name(victim), n: lost });
     },
     celts: function (b, side) {
       const mine = living(b, side);
@@ -83,14 +83,14 @@
         const max = CAW.rules.stats(p).maxHp;
         if (p.hp < max) { p.hp += 1; healed++; }
       });
-      return 'The chariots wound ' + hurt + ' of your pieces; ' + healed + ' Celt' + (healed === 1 ? '' : 's') + ' recover.';
+      return CAW.t('The chariots wound {hurt} of your pieces; {healed} Celtic pieces recover.', { hurt: hurt, healed: healed });
     },
     macedon: function (b, side) {
       const foes = living(b, foeOf(side));
       foes.forEach(function (f) { f.weak = Math.max(f.weak || 0, 2); f.guard = false; });
       const knights = living(b, side).filter(function (p) { return p.type === 'knight'; });
       knights.forEach(function (p) { p.valor = Math.max(p.valor || 0, 3); });
-      return 'Your host reels (-' + CAW.WEAK_PENALTY + ' ATK)' + (knights.length ? '; ' + knights.length + ' Companion' + (knights.length === 1 ? '' : 's') + ' charge with Valor.' : '.');
+      return CAW.t('Your host reels (-{p} ATK).', { p: CAW.WEAK_PENALTY }) + (knights.length ? ' ' + CAW.tn(knights.length, '{n} Companion charges with Valor.', '{n} Companions charge with Valor.') : '');
     },
     persia: function (b, side) {
       const king = living(b, side).find(function (p) { return p.type === 'king'; });
@@ -112,12 +112,12 @@
         CAW.board.put(b.board, pawn, sq.r, sq.c);
         raised++;
       }
-      return raised ? raised + ' Immortal' + (raised === 1 ? '' : 's') + ' take' + (raised === 1 ? 's' : '') + ' the field.' : 'There is no room for the Immortals.';
+      return raised ? CAW.tn(raised, '{n} Immortal takes the field.', '{n} Immortals take the field.') : CAW.t('There is no room for the Immortals.');
     },
     japan: function (b, side) {
       const mine = living(b, side);
       mine.forEach(function (p) { p.ward = Math.max(p.ward || 0, 3); p.stunned = 0; p.weak = 0; });
-      return 'The host of Wa is shielded by the spirits (+' + CAW.WARD_BONUS + ' DEF).';
+      return CAW.t('The host of Wa is shielded by the spirits (+{n} DEF).', { n: CAW.WARD_BONUS });
     }
   };
 
@@ -125,13 +125,13 @@
   function use(b, side) {
     side = side || 'enemy';
     const ci = info(b, side);
-    if (!ci) return { ok: false, error: 'No commander leads this host.' };
-    if (!ci.available) return { ok: false, error: ci.reason || 'Unavailable' };
+    if (!ci) return { ok: false, error: CAW.t('No commander leads this host.') };
+    if (!ci.available) return { ok: false, error: ci.reason || CAW.t('Unavailable') };
     const fx = EFFECTS[ci.civId];
-    if (!fx) return { ok: false, error: 'Nothing happens.' };
+    if (!fx) return { ok: false, error: CAW.t('Nothing happens.') };
     b.commander.used++;
     const effect = fx(b, side);
-    b.log.push({ kind: 'ability', text: ci.king + ' — ' + ci.action + '! ' + effect });
+    b.log.push({ kind: 'ability', text: CAW.t('{king} — {action}! {effect}', { king: ci.king, action: ci.action, effect: effect }) });
     return { ok: true, commander: true, civId: ci.civId, king: ci.king, title: ci.title, action: ci.action, icon: ci.icon, quote: ci.quote, effect: effect, text: ci.action + ': ' + effect };
   }
 
