@@ -79,6 +79,12 @@
       }
       let dBase = dStats.def + dAb.def + (dScen || 0);
       if (dScen) notes.push((sc.name || 'Scenario') + ' ' + (dScen > 0 ? '+' : '') + dScen + ' DEF');
+      // Difficulty: on the hardest levels the enemy fights better.
+      const diff = battle && battle.difficulty && CAW.difficulty ? CAW.difficulty(battle.difficulty) : null;
+      if (diff) {
+        if (attacker.side === 'enemy' && diff.enemyAtk) { aBase += diff.enemyAtk; notes.push(diff.name + ' +' + diff.enemyAtk + ' ATK'); }
+        if (defender.side === 'enemy' && diff.enemyDef) { dBase += diff.enemyDef; notes.push(diff.name + ' +' + diff.enemyDef + ' DEF'); }
+      }
       if (defender.ward > 0) { dBase += CAW.WARD_BONUS; notes.push('Stoneskin +' + CAW.WARD_BONUS + ' DEF'); }
       if (defender.guard) { dBase += CAW.GUARD_BONUS; notes.push('Guarding +' + CAW.GUARD_BONUS + ' DEF'); }
       if (act.pierce) { dBase -= act.pierce; notes.push(act.name + ' ignores ' + act.pierce + ' DEF'); }

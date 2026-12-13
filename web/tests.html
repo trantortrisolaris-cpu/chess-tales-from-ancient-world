@@ -22,6 +22,8 @@
 <script src="src/data/items.js"></script>
 <script src="src/data/actions.js"></script>
 <script src="src/data/civs.js"></script>
+<script src="src/data/difficulty.js"></script>
+<script src="src/data/commanders.js"></script>
 <script src="src/data/world.js"></script>
 <script src="src/data/history.js"></script>
 <script src="src/data/terrain.js"></script>
@@ -32,6 +34,7 @@
 <script src="src/engine/board.js"></script>
 <script src="src/engine/check.js"></script>
 <script src="src/engine/abilities.js"></script>
+<script src="src/engine/commander.js"></script>
 <script src="src/engine/battle.js"></script>
 <script src="src/engine/ai.js"></script>
 <script src="src/engine/campaign.js"></script>
@@ -1204,6 +1207,103 @@
     CAW.campaign.resolve(camp, b, 0);
     eq(camp.gold, g0 + 30 - 10);
     assert(camp.codex[target]);
+  });
+
+  // ---- difficulty and commanders --------------------------------------------
+  test('difficulty: every level is complete and unknown ids fall back to normal', function () {
+    CAW.DIFFICULTY_ORDER.forEach(function (id) {
+      var d = CAW.DIFFICULTIES[id];
+      ['budget', 'enemyLevel', 'startGold', 'reward', 'relief', 'aiNoise', 'commanderChance', 'commanderUses'].forEach(function (k) {
+        assert(typeof d[k] === 'number', id + '.' + k);
+      });
+    });
+    eq(CAW.difficulty('nonsense').id, 'normal');
+    eq(CAW.campaign.create('rome', 7).difficulty, 'normal');
+  });
+  test('difficulty scales gold, garrisons, spoils and veterancy', function () {
+    var e = CAW.campaign.create('rome', 7, 'easy'), n = CAW.campaign.create('rome', 7), l = CAW.campaign.create('rome', 7, 'legendary');
+    assert(e.gold > n.gold && n.gold > l.gold, 'starting gold');
+    var id = 'pella';
+    assert(CAW.campaign.provinceBudget(e, id) < CAW.campaign.provinceBudget(n, id), 'easy garrison smaller');
+    assert(CAW.campaign.provinceBudget(l, id) > CAW.campaign.provinceBudget(n, id), 'legendary garrison larger');
+    assert(CAW.campaign.reward(e, id) > CAW.campaign.reward(l, id), 'spoils');
+    assert(CAW.campaign.garrison(l, id)[0].level > CAW.campaign.garrison(n, id)[0].level, 'legendary veterans');
+    CAW.campaign.garrison(e, id).forEach(function (u) { assert(u.level >= 1, 'level never below 1'); });
+    var b = CAW.campaign.startBattle(l, 'gallia');
+    eq(b.difficulty, 'legendary');
+  });
+  test('difficulty: old saves migrate to normal', function () {
+    var c = CAW.campaign.create('rome', 7); delete c.difficulty;
+    eq(CAW.campaign.migrate(c).difficulty, 'normal');
+  });
+  test('Imperator: enemy pieces fight with +1 ATK and +1 DEF', function () {
+    var b = fresh();
+    var a = add(b, 'rook', 'player', 4, 4), d = add(b, 'rook', 'enemy', 3, 4);
+    var p0 = CAW.rules.bases(b, a, d, 'strike'), e0 = CAW.rules.bases(b, d, a, 'strike');
+    b.difficulty = 'legendary';
+    var p1 = CAW.rules.bases(b, a, d, 'strike'), e1 = CAW.rules.bases(b, d, a, 'strike');
+    eq(p1.dBase - p0.dBase, 1, 'enemy DEF');
+    eq(e1.aBase - e0.aBase, 1, 'enemy ATK');
+    eq(p1.aBase, p0.aBase, 'player ATK untouched');
+  });
+  test('a commander leads only the defence of a standing capital', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var nb = CAW.campaign.startBattle(camp, 'gallia');
+    var nonCap = CAW.WORLD.provinces.filter(function (p) { return !p.capital && CAW.campaign.canAttack(camp, p.id); })[0];
+    assert(nb.commander, 'Gallia is the Celtic capital');
+    eq(nb.commander.civ, 'celts');
+    eq(CAW.commander.info(nb, 'enemy').king, 'Boudica');
+    if (nonCap) eq(CAW.campaign.startBattle(camp, nonCap.id).commander, null);
+    var l = CAW.campaign.create('rome', 7, 'legendary');
+    eq(CAW.campaign.startBattle(l, 'gallia').commander.uses, 2);
+  });
+  function capitalBattle(civ) {
+    var b = CAW.battle.create({
+      playerCiv: civ === 'rome' ? 'egypt' : 'rome', enemyCiv: civ, capital: true,
+      playerArmy: [{ type: 'king' }, { type: 'queen' }, { type: 'knight' }, { type: 'pawn' }],
+      enemyArmy: [{ type: 'king' }, { type: 'knight' }, { type: 'pawn' }, { type: 'pawn' }], seed: 3
+    });
+    b.turn = 'enemy';
+    return b;
+  }
+  test('every commander gambit works, spends the turn and is limited', function () {
+    CAW.CIV_ORDER.forEach(function (civ) {
+      var b = capitalBattle(civ);
+      var n0 = b.pieces.length;
+      var r = CAW.battle.useCommander(b, 'enemy');
+      assert(r.ok, civ + ': ' + r.error);
+      eq(b.turn, 'player', civ + ' turn passes');
+      eq(b.commander.used, 1);
+      b.turn = 'enemy';
+      assert(!CAW.battle.useCommander(b, 'enemy').ok, civ + ' only once on normal');
+      if (civ === 'persia') eq(b.pieces.length, n0 + 2, 'two Immortals');
+    });
+  });
+  test('commander effects: Caesar inspires, Cleopatra poisons, Himiko wards, Alexander shakes', function () {
+    var b = capitalBattle('rome'); CAW.battle.useCommander(b, 'enemy');
+    b.pieces.forEach(function (p) { if (p.side === 'enemy') assert(p.valor >= 1, 'valor'); });
+    b = capitalBattle('egypt');
+    var q = find(b, 'player', 'queen'); var hp = q.hp;
+    CAW.battle.useCommander(b, 'enemy');
+    assert(q.hp === Math.max(1, hp - 2) && q.stunned > 0, 'queen poisoned and stunned');
+    b = capitalBattle('japan'); CAW.battle.useCommander(b, 'enemy');
+    b.pieces.forEach(function (p) { if (p.side === 'enemy') assert(p.ward >= 1, 'ward'); });
+    b = capitalBattle('macedon'); CAW.battle.useCommander(b, 'enemy');
+    b.pieces.forEach(function (p) { if (p.side === 'player') assert(p.weak >= 1, 'shaken'); });
+  });
+  test('a fallen ruler cannot unleash a gambit; the AI can play a capital battle to the end', function () {
+    var b = capitalBattle('celts');
+    find(b, 'enemy', 'king').hp = 0;
+    assert(!CAW.commander.info(b, 'enemy').available);
+    CAW.CIV_ORDER.forEach(function (civ) {
+      var g = capitalBattle(civ); g.turn = 'player';
+      for (var i = 0; i < 400 && g.status === 'active'; i++) {
+        if (g.turn === 'enemy') { var r = CAW.ai.takeTurn(g); if (!r || !r.ok) { if (g.status === 'active' && g.turn === 'enemy') CAW.battle.endTurn(g); } }
+        else { var mv = CAW.check.allLegal(g, 'player')[0]; if (!mv) { CAW.battle.endTurn(g); continue; }
+          var res = CAW.battle.tryMove(g, mv.p, mv.m.r, mv.m.c, { promoteTo: 'queen' }); if (!res.ok) CAW.battle.endTurn(g); }
+      }
+      assert(g.commander.used <= g.commander.uses, civ + ' within limit');
+    });
   });
 
   var passed = results.filter(function (r) { return r.ok; }).length;

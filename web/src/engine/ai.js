@@ -18,6 +18,17 @@
   const AI = {
     takeTurn: function (b) {
       if (!b || b.status !== 'active' || b.turn !== 'enemy') return null;
+      const diff = CAW.difficulty ? CAW.difficulty(b.difficulty) : { aiNoise: 2, aiSpecial: 0.4, commanderChance: 0.45 };
+      const noise = function () { return b.rand() * diff.aiNoise; };
+      const enemyInCheck = CAW.check.inCheck(b.board, 'enemy').check;
+
+      // Capital battles: the commander unleashes a gambit when it would matter (never in check,
+      // never on the very first turn, so the player sees the field before the storm).
+      if (CAW.commander && b.commander && !enemyInCheck && b.turnCount >= 2 &&
+          CAW.commander.worthwhile(b, 'enemy') && b.rand() < diff.commanderChance) {
+        const r = CAW.battle.useCommander(b, 'enemy');
+        if (r.ok) return r;
+      }
 
       // Use an active ability now and then — but not a heal at full health.
       const sp = CAW.abilities.specialInfo(b, 'enemy');
@@ -25,7 +36,7 @@
         return p.side === 'enemy' && p.hp > 0 && p.hp < CAW.rules.stats(p).maxHp;
       });
       const worthUsing = sp.civId === 'persia' || wounded;
-      if (sp.available && worthUsing && b.rand() < 0.4) {
+      if (sp.available && worthUsing && !enemyInCheck && b.rand() < diff.aiSpecial) {
         const r = CAW.battle.useSpecial(b, 'enemy');
         if (r.ok) return { special: true, duel: null, text: r.text };
       }
@@ -77,7 +88,7 @@
               if (target.type === 'king') score += 120;
               if (p.hp <= pv.counter) score -= 60;       // do not suicide on a miss
               if (inCheck && target.hp <= pv.dmg) score += 140;   // striking down the checker answers the check
-              acts.push({ p: p, m: m, action: k.action.id, score: score + b.rand() * 2 });
+              acts.push({ p: p, m: m, action: k.action.id, score: score + noise() });
             }
           } else {
             const d0 = king ? CAW.board.chebyshev(p, king) : 0;
@@ -92,7 +103,7 @@
               score += 22;
               if (matesIfPlayed(b, p, m)) score += 5000;
             }
-            acts.push({ p: p, m: m, action: null, score: score + b.rand() * 2 });
+            acts.push({ p: p, m: m, action: null, score: score + noise() });
           }
         }
 
@@ -106,7 +117,7 @@
             const max = CAW.rules.stats(p).maxHp;
             let score = threats * 9 + (p.hp <= max / 2 ? 14 : 0) + (p.type === 'king' ? 12 : 0) + (p.type === 'queen' ? 6 : 0);
             score -= 6;
-            acts.push({ p: p, m: null, action: 'guard', score: score + b.rand() * 2 });
+            acts.push({ p: p, m: null, action: 'guard', score: score + noise() });
           }
         }
       }

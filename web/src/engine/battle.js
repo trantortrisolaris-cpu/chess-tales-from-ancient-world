@@ -101,8 +101,14 @@
       loot: { player: { gold: 0, relics: [], n: 0 }, enemy: { gold: 0, relics: [], n: 0 } },
       potions: { player: Object.assign({}, opts.playerPotions || {}), enemy: Object.assign({}, opts.enemyPotions || {}) },
       potionUse: { player: 0, enemy: 0 },
-      startRelics: []
+      startRelics: [],
+      difficulty: (CAW.difficulty ? CAW.difficulty(opts.difficulty).id : 'normal'),
+      capital: !!opts.capital,
+      commander: null                        // { side, civ, uses, used } at a capital
     };
+    if (b.capital && CAW.COMMANDERS && CAW.COMMANDERS[b.enemyCiv]) {
+      b.commander = { side: 'enemy', civ: b.enemyCiv, uses: CAW.difficulty(b.difficulty).commanderUses, used: 0 };
+    }
     b.rand = CAW.rng.make(opts.seed == null ? 1 : opts.seed);
     // The battlefield: symmetric ground with its own movement costs (Movement & Terrain doc).
     b.terrainMap = opts.terrainMap ||
@@ -154,6 +160,9 @@
       kind: 'info',
       text: CAW.CIVS[b.enemyCiv].name + ' holds the field. ' + CAW.CIVS[b.playerCiv].name + ' marches to meet them.'
     });
+    if (b.commander) {
+      b.log.push({ kind: 'ability', text: CAW.CIVS[b.enemyCiv].king + ' commands the defence of the capital in person.' });
+    }
     return b;
   }
 
@@ -505,7 +514,24 @@
     return out;
   }
 
+  /* An enemy commander's gambit (capital battles): spends the whole turn. */
+  function useCommander(b, side) {
+    if (!b || b.status !== 'active') return { ok: false, error: 'The battle is over.' };
+    if (b.turn !== side) return { ok: false, error: 'Not that army\'s turn.' };
+    if (b.pendingPromotion) return { ok: false, error: 'Choose what the Pawn becomes first.' };
+    const out = CAW.commander.use(b, side);
+    if (out.ok) {
+      out.duel = null; out.moved = false;
+      b.lastAction = out;
+      refreshCheck(b);
+      checkStatus(b);
+      if (b.status === 'active') endTurn(b);
+    }
+    return out;
+  }
+
   CAW.battle = {
+    useCommander: useCommander,
     create: create,
     tryMove: tryMove,
     tryGuard: tryGuard,

@@ -19,13 +19,18 @@
     RELIEF_MAX_MIN: 120,      // ...after a real wait of 1 to 2 hours
     SAVE_VERSION: 4,
 
-    create: function (civId, seed) {
+    /* The campaign's difficulty level (old saves count as normal). */
+    diff: function (camp) { return CAW.difficulty(camp && camp.difficulty); },
+
+    create: function (civId, seed, difficulty) {
+      const diff = CAW.difficulty(difficulty);
       const owner = {};
       CAW.WORLD.provinces.forEach(function (p) { owner[p.id] = p.civ; });
       const camp = {
         v: C.SAVE_VERSION,
         civId: civId,
-        gold: C.START_GOLD,
+        difficulty: diff.id,
+        gold: diff.startGold || C.START_GOLD,
         roster: [],
         armory: [],            // relics taken from enemies, waiting for a bearer
         owner: owner,          // provinceId -> civId currently holding it
@@ -89,7 +94,8 @@
     provinceBudget: function (camp, id) {
       const prov = CAW.WORLD.byId[id];
       const civ = camp.owner[id];
-      return C.enemyBudget(C.hops(camp, id), !!prov.capital, camp.defeated.indexOf(civ) >= 0);
+      const base = C.enemyBudget(C.hops(camp, id), !!prov.capital, camp.defeated.indexOf(civ) >= 0);
+      return Math.round(base * C.diff(camp).budget);
     },
 
     /* How many relics the defenders of a province carry. Deeper and holier = more. */
@@ -104,6 +110,7 @@
       if (c.v !== 4) return null;
       if (!c.potions) c.potions = {};
       if (!c.codex) c.codex = {};
+      if (!CAW.DIFFICULTIES[c.difficulty]) c.difficulty = 'normal';
       return c;
     },
 
@@ -125,6 +132,10 @@
       if (hops >= 3) out.draught = 1;
       if (CAW.WORLD.byId[id].capital) out.restore = 1;
       if (t && t.enemyPotions) Object.keys(t.enemyPotions).forEach(function (k) { out[k] = (out[k] || 0) + t.enemyPotions[k]; });
+      // Difficulty: Recruit garrisons carry one draught fewer, Centurion and Imperator one more.
+      const extra = C.diff(camp).enemyPotions || 0;
+      if (extra) out.draught = Math.max(0, (out.draught || 0) + extra);
+      if (!out.draught) delete out.draught;
       return out;
     },
 
@@ -148,7 +159,7 @@
       const owner = camp.owner[id];
       const rand = CAW.rng.make(camp.seed + hash(id));
       const tw = C.twist(id) || {};
-      const lvl = Math.min(5, 1 + Math.floor(hops / 4) + (tw.enemyLevel || 0));
+      const lvl = Math.max(1, Math.min(5, 1 + Math.floor(hops / 4) + (tw.enemyLevel || 0) + (C.diff(camp).enemyLevel || 0)));
       const army = C.enemyArmy(owner, C.provinceBudget(camp, id), rand, { level: lvl });
       (tw.extra || []).forEach(function (x) {
         for (let i = 0; i < x.n && army.length < 16; i++) army.push({ type: x.type, level: x.type === 'pawn' ? Math.max(1, lvl - 1) : lvl });
@@ -180,7 +191,8 @@
 
     reward: function (camp, id) {
       const t = C.twist(id);
-      return 200 + C.hops(camp, id) * 50 + (CAW.WORLD.byId[id].capital ? 150 : 0) + ((t && t.reward) || 0);
+      const base = 200 + C.hops(camp, id) * 50 + (CAW.WORLD.byId[id].capital ? 150 : 0) + ((t && t.reward) || 0);
+      return Math.round(base * C.diff(camp).reward / 5) * 5;
     },
 
     garrisonSummary: function (army) {
@@ -313,7 +325,7 @@
      * Losing costs you the fallen, but your homeland does not abandon you: after a real-time
      * wait of 1-2 hours it sends tribute — enough to rebuild, never enough to make losing pay. */
     reliefAmount: function (camp, lostValue) {
-      const raw = 150 + Math.round(lostValue * 0.6) + 25 * C.ownedCount(camp);
+      const raw = (150 + Math.round(lostValue * 0.6) + 25 * C.ownedCount(camp)) * C.diff(camp).relief;
       return Math.max(200, Math.min(1000, Math.round(raw / 5) * 5));
     },
 
@@ -404,7 +416,9 @@
         playerPurse: C.playerPurse(camp),
         enemyPurse: C.enemyPurse(camp, id),
         playerPotions: camp.potions,
-        enemyPotions: C.enemyPotions(camp, id)
+        enemyPotions: C.enemyPotions(camp, id),
+        difficulty: C.diff(camp).id,
+        capital: !!cfg.prov.capital && camp.defeated.indexOf(cfg.enemyCiv) === -1
       });
     },
 

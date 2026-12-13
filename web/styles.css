@@ -1044,3 +1044,42 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
 #snd-btn{position:fixed;right:10px;bottom:10px;z-index:900;width:42px;height:42px;border-radius:50%;border:1px solid rgba(214,178,94,.5);background:rgba(20,16,10,.8);color:#f0cf85;font-size:1.1rem;cursor:pointer;opacity:.85}
 #snd-btn:hover{opacity:1}
 @media (max-width:700px){#snd-btn{bottom:70px;right:8px;width:38px;height:38px}}
+
+/* ---- v9: difficulty select and enemy commanders ---- */
+.diff-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;max-width:1100px;margin:0 auto 90px;padding:0 14px}
+.diff-card{
+  position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;
+  font:inherit;color:var(--ink);cursor:pointer;padding:18px 14px 14px;border-radius:4px;
+  background:linear-gradient(180deg,var(--parch),var(--parch-2));border:1px solid var(--line);
+  box-shadow:0 10px 26px rgba(0,0,0,.45);transition:transform .15s,box-shadow .15s
+}
+.diff-card:hover{transform:translateY(-3px)}
+.diff-card.selected{border-color:var(--gold-2);box-shadow:0 0 0 2px var(--gold),0 18px 40px rgba(0,0,0,.55)}
+.diff-card.selected::after{
+  content:"CHOSEN";position:absolute;top:8px;right:8px;font-size:10px;letter-spacing:.18em;color:#3a2708;
+  background:linear-gradient(180deg,#f2d795,#c9a24a);padding:3px 7px;border-radius:2px
+}
+.diff-icon{font-size:38px;line-height:1}
+.diff-name{font-size:22px;letter-spacing:.08em}
+.diff-desc{font-size:13px;line-height:1.4;color:var(--ink-soft);min-height:3.6em}
+.diff-stats{display:grid;grid-template-columns:auto auto;gap:2px 10px;margin:6px 0 0;font-size:12px;width:100%;text-align:left}
+.diff-stats dt{color:var(--ink-soft)}
+.diff-stats dd{margin:0;text-align:right;font-weight:700}
+.diff-card::before{content:"";position:absolute;inset:0 0 auto 0;height:5px;border-radius:4px 4px 0 0}
+.diff-easy::before{background:#5f9a55}.diff-normal::before{background:#c9a24a}
+.diff-hard::before{background:#b8612c}.diff-legendary::before{background:#8f2b1e}
+.diff-chip{white-space:nowrap}
+.commander-note{color:#f0cf85}
+.commander-card{border-color:color-mix(in srgb,var(--civ) 70%,#000);background:linear-gradient(180deg,color-mix(in srgb,var(--civ) 22%,transparent),rgba(0,0,0,.1))}
+.commander-brief{display:flex;gap:12px;align-items:center;margin:.8rem 0;padding:.6rem .8rem;border-radius:10px;border:1px solid var(--civ);background:color-mix(in srgb,var(--civ) 14%,transparent)}
+.commander-brief p{margin:.2rem 0 0;line-height:1.4}
+.cb-portrait{flex:0 0 60px;width:60px;height:78px;border-radius:8px;overflow:hidden;border:2px solid var(--civ)}
+.cb-portrait svg,.cm-portrait svg{width:100%;height:100%;display:block}
+.commander-modal{text-align:center}
+.cm-portrait{width:120px;height:156px;margin:0 auto 10px;border-radius:10px;overflow:hidden;border:3px solid var(--civ);box-shadow:0 0 28px color-mix(in srgb,var(--civ) 70%,transparent);animation:cm-in .5s cubic-bezier(.3,.7,.3,1)}
+.commander-modal h3{margin:.1rem 0 .3rem}
+.cm-action{font-size:20px;letter-spacing:.06em;color:var(--civ);font-weight:700;margin:.3rem 0;filter:brightness(1.35)}
+.cm-quote{font-style:italic;opacity:.85;margin:.3rem 0 .6rem}
+.cm-effect{margin:0 0 .9rem;line-height:1.45}
+@keyframes cm-in{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){.cm-portrait{animation:none}}

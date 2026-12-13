@@ -10,6 +10,8 @@
   const S = {
     view: 'title',
     pick: 'rome',
+    diffPick: 'normal',
+    afterCommander: null, // continues the enemy turn once the commander's gambit has been read
     camp: null,
     battle: null,
     deploy: null,    // { rows, cols, obstacles, terrain, pieces: [{uid,type}], placements: {uid:{r,c}}, selected: uid }
@@ -76,6 +78,7 @@
       el.innerHTML =
         '<div class="brand">A Tale of the Ancient World</div>' +
         '<div class="top-right"><span class="chip">' + mine.name + '</span>' +
+        '<span class="chip diff-chip" title="Difficulty">' + CAW.campaign.diff(S.camp).icon + ' ' + CAW.campaign.diff(S.camp).name + '</span>' +
         '<span class="purse"><span class="coin"></span>' + S.camp.gold + '</span></div>';
     } else {
       el.innerHTML = '';
@@ -126,6 +129,43 @@
       '<div class="sticky-actions">' +
         '<button class="btn" data-act="march">March as ' + CAW.CIVS[S.pick].name + '</button>' +
         '<button class="btn ghost" data-act="to-title">Back</button>' +
+      '</div>';
+  }
+
+  /* ------------------------------------------------------------ difficulty select */
+  function diffStats(d) {
+    const pct = function (m) { const v = Math.round((m - 1) * 100); return (v > 0 ? '+' : '') + v + '%'; };
+    const rows = [
+      ['Starting gold', d.startGold],
+      ['Enemy garrisons', d.budget === 1 ? 'Standard' : pct(d.budget)],
+      ['Enemy veterancy', d.enemyLevel ? (d.enemyLevel > 0 ? '+' : '') + d.enemyLevel + ' level' : 'Standard'],
+      ['Enemy combat', d.enemyAtk || d.enemyDef ? '+' + d.enemyAtk + ' ATK / +' + d.enemyDef + ' DEF' : 'Standard'],
+      ['Conquest spoils', d.reward === 1 ? 'Standard' : pct(d.reward)],
+      ['Commander gambits', d.commanderUses + ' per battle']
+    ];
+    return '<dl class="diff-stats">' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>'; }).join('') + '</dl>';
+  }
+
+  function viewDifficulty() {
+    const cards = CAW.DIFFICULTY_ORDER.map(function (id) {
+      const d = CAW.DIFFICULTIES[id];
+      const sel = S.diffPick === id ? ' selected' : '';
+      return '<button class="diff-card diff-' + id + sel + '" data-act="pick-diff" data-diff="' + id + '">' +
+        '<span class="diff-icon">' + d.icon + '</span>' +
+        '<span class="diff-name">' + d.name + '</span>' +
+        '<span class="diff-desc">' + esc(d.desc) + '</span>' +
+        diffStats(d) +
+      '</button>';
+    }).join('');
+    return '<div class="page-head">' +
+        '<p class="kicker">Step Two</p>' +
+        '<h2>Choose your difficulty</h2>' +
+        '<p class="sub">How fiercely will the ancient world resist ' + esc(CAW.CIVS[S.pick].name) + '? It is fixed for the whole campaign.</p>' +
+      '</div>' +
+      '<div class="diff-grid">' + cards + '</div>' +
+      '<div class="sticky-actions">' +
+        '<button class="btn" data-act="begin-campaign">Begin as ' + CAW.DIFFICULTIES[S.diffPick].name + '</button>' +
+        '<button class="btn ghost" data-act="to-civs">Back</button>' +
       '</div>';
   }
 
@@ -381,6 +421,8 @@
         (camp.defeated.indexOf(civ.id) >= 0 ? ' · leaderless' : '') + '</p>' +
       '<div class="garrison">' + glyphCounts(army, civ.id) + '<span class="odds">' + odds + (lvl > 1 ? ' · veterans Lv ' + lvl : '') + '</span></div>' +
       relicNote(army) +
+      (p.capital && camp.defeated.indexOf(civ.id) < 0 && CAW.COMMANDERS[civ.id]
+        ? '<p class="hint commander-note">' + CAW.COMMANDERS[civ.id].icon + ' ' + esc(civ.king) + ' defends in person: <b>' + esc(CAW.COMMANDERS[civ.id].action) + '</b></p>' : '') +
       '<p class="hint">Spoils: <b>+' + reward + ' gold</b>' + (p.capital ? ' · the civilization falls' : '') + '</p>' +
       '<div class="prov-actions"><button class="btn wide" data-act="fight" data-id="' + id + '">March on ' + esc(p.name) + '</button></div></div>';
   }
@@ -454,10 +496,25 @@
       '</div>';
   }
 
+  function commanderBrief(id) {
+    const p = CAW.WORLD.byId[id];
+    const civId = S.camp && S.camp.owner[id];
+    if (!p || !p.capital || !civId || S.camp.defeated.indexOf(civId) >= 0) return '';
+    const cm = CAW.COMMANDERS[civId], civ = CAW.CIVS[civId];
+    if (!cm) return '';
+    const uses = CAW.campaign.diff(S.camp).commanderUses;
+    return '<div class="commander-brief" style="--civ:' + civ.color + '">' +
+      '<div class="cb-portrait" role="img" aria-label="' + esc(civ.king) + '">' + CAW.portrait(civId) + '</div>' +
+      '<div><p class="hist-label">The ruler takes the field</p>' +
+      '<b>' + esc(civ.king) + ', ' + esc(civ.kingTitle) + '</b>' +
+      '<p>' + cm.icon + ' <b>' + esc(cm.action) + '</b> (' + uses + '× per battle) — ' + esc(cm.desc) + '</p></div></div>';
+  }
+
   function showBriefing(id) {
     const h = CAW.HISTORY[id];
     if (!h) return;
     modal('<div class="brief-modal">' + histBlock(id, false) +
+      commanderBrief(id) +
       '<div class="twist-card"><b>On the field — ' + esc(h.twist.name) + '</b><p>' + esc(h.twist.desc) + '</p></div>' +
       '<p class="hint">Reality did not bind the outcome: it is yours to write.</p>' +
       '<button class="btn wide" data-act="close">To the deployment</button></div>');
@@ -715,6 +772,9 @@
       if (sc[p.side].atk && b.turnCount <= (sc[p.side].until || 99)) atk.push({ v: sc[p.side].atk, why: sc.name });
       if (sc[p.side].def && b.turnCount <= (sc[p.side].until || 99)) def.push({ v: sc[p.side].def, why: sc.name });
     }
+    const df = CAW.difficulty(b.difficulty);
+    if (p.side === 'enemy' && df.enemyAtk) atk.push({ v: df.enemyAtk, why: df.name });
+    if (p.side === 'enemy' && df.enemyDef) def.push({ v: df.enemyDef, why: df.name });
     const sum = function (l) { return l.reduce(function (n, m) { return n + m.v; }, 0); };
     return { st: st, atk: st.atk + sum(atk), def: st.def + sum(def), atkMods: atk, defMods: def, terrain: t };
   }
@@ -853,6 +913,13 @@
         : '<span class="chip">Passive</span>') +
     '</div>';
 
+    const ci = CAW.commander.info(b, 'enemy');
+    const commander = ci ? '<div class="ability-card commander-card" style="--civ:' + ci.civ.color + '">' +
+      '<h4>' + ci.icon + ' ' + esc(ci.king) + '</h4>' +
+      '<p><b>' + esc(ci.action) + '</b> — ' + esc(ci.desc) + '</p>' +
+      '<span class="chip">' + (ci.available ? ci.left + ' gambit' + (ci.left === 1 ? '' : 's') + ' left' : esc(ci.reason)) + '</span>' +
+    '</div>' : '';
+
     const logItems = b.log.slice(-16).slice().reverse().map(function (l) {
       return '<div class="log-line ' + l.kind + '">' + esc(l.text) + '</div>';
     }).join('');
@@ -880,6 +947,7 @@
           '<h4>Enemy host · ' + ec.name + '</h4>' +
           '<div class="army-list">' + armyRows(enemyPieces) + '</div>' +
         '</div>' +
+        commander +
         ability +
         '<div>' +
           '<h4>Chronicle</h4>' +
@@ -1354,6 +1422,28 @@
     }
   }
 
+  /* The enemy ruler steps forward: a short, dramatic card before the battle goes on. */
+  function showCommander(res, done) {
+    const civ = CAW.CIVS[res.civId];
+    if (CAW.audio) CAW.audio.sfx('crit');
+    S.afterCommander = done;
+    modal('<div class="commander-modal" style="--civ:' + civ.color + '">' +
+      '<div class="cm-portrait" role="img" aria-label="' + esc(res.king) + '">' + CAW.portrait(res.civId) + '</div>' +
+      '<p class="kicker">' + esc(res.title) + ' · ' + esc(civ.name) + '</p>' +
+      '<h3>' + esc(res.king) + '</h3>' +
+      '<p class="cm-action">' + res.icon + ' ' + esc(res.action) + '</p>' +
+      '<p class="cm-quote">“' + esc(res.quote) + '”</p>' +
+      '<p class="cm-effect">' + esc(res.effect) + '</p>' +
+      '<button class="btn wide" data-act="commander-ok">Hold the line</button>' +
+    '</div>');
+  }
+  function commanderDone() {
+    const cb = S.afterCommander;
+    S.afterCommander = null;
+    closeModal();
+    if (cb) cb();
+  }
+
   function aiTurn() {
     const b = S.battle;
     if (!b || b.status !== 'active' || b.turn !== 'enemy') { maybeAi(); return; }
@@ -1366,6 +1456,12 @@
       S.enemyAttack = null;
       render();
       setTimeout(maybeAi, 300);
+      return;
+    }
+    if (res.commander) {
+      S.enemyAttack = null;
+      render();
+      showCommander(res, maybeAi);
       return;
     }
     // Marcar el ataque enemigo para dibujar la flecha indicativa
@@ -1455,6 +1551,8 @@
       '<p><b>The world is fogged.</b> Provinces beside your realm are <i>sighted</i> — you see the land, not the foe. Pay scouts to learn who holds it, or march blind. Take a rival\'s capital to topple it; take them all to rule the world.</p>' +
       '<p><b>Gear and relics.</b> Gold buys only plain gear (+1 to one stat, one per piece). <b>Relics</b> are powerful and never sold: enemy leaders carry them, and you take them when you win — but a relic dies with its bearer.</p>' +
       '<p><b>Experience.</b> Felling a piece grants its worth in XP. At 4, 10 and 18 XP a piece reaches levels 2, 3 and 4.</p>' +
+      '<p><b>Difficulty.</b> Chosen when a campaign begins: <i>Recruit</i>, <i>Legionary</i>, <i>Centurion</i> or <i>Imperator</i>. It sets your starting gold, the size and veterancy of enemy garrisons, the spoils of conquest, how sharply the enemy plays and how often its rulers strike.</p>' +
+      '<p><b>Rulers at their capitals.</b> March on a capital and its ruler — Caesar, Cleopatra, Boudica, Alexander, Cyrus or Himiko — defends it in person, spending an enemy turn on a signature gambit once per battle (twice on Imperator). Slay or mate the ruler and the gambit dies with them.</p>' +
       '<p><b>Victory.</b> Checkmate the enemy King, slay him, or leave the enemy with no pieces.</p>' +
       '<button class="btn wide" data-act="close">Understood</button>');
   }
@@ -1481,13 +1579,21 @@
       return;
     }
     if (act === 'accept-lore') {
-      S.camp = CAW.campaign.create(S.pick);
-      S.view = 'map';
-      save();
+      S.view = 'difficulty';
       closeModal();
       render();
       return;
     }
+    if (act === 'pick-diff') { S.diffPick = t.getAttribute('data-diff'); render(); return; }
+    if (act === 'to-civs') { S.view = 'civs'; render(); return; }
+    if (act === 'begin-campaign') {
+      S.camp = CAW.campaign.create(S.pick, null, S.diffPick);
+      S.view = 'map';
+      save();
+      render();
+      return;
+    }
+    if (act === 'commander-ok') { commanderDone(); return; }
     if (act === 'continue') {
       const c = loadSave();
       if (!c) { toast('No saved campaign found.'); return; }
@@ -1627,6 +1733,7 @@
     updateTopbar();
     if (S.view === 'title') screenEl.innerHTML = viewTitle();
     else if (S.view === 'civs') screenEl.innerHTML = viewCivs();
+    else if (S.view === 'difficulty') screenEl.innerHTML = viewDifficulty();
     else if (S.view === 'map') screenEl.innerHTML = viewMap();
     else if (S.view === 'deploy') screenEl.innerHTML = viewDeploy();
     else if (S.view === 'battle') screenEl.innerHTML = viewBattle();
@@ -1648,11 +1755,13 @@
   let backArmedAt = 0;
   function onAndroidBack() {
     if (document.querySelector('.promo-modal')) return;                    // a promotion must be chosen
+    if (document.querySelector('.commander-modal')) { commanderDone(); return; }   // the enemy turn must go on
     if (modalEl.innerHTML.trim()) { closeModal(); return; }
     if (S.menu) { S.menu = null; render(); return; }
     if (S.selected) { S.selected = null; S.moves = []; S.steal = false; render(); return; }
     if (S.inspect) { S.inspect = null; render(); return; }
     if (S.view === 'civs') { S.view = 'title'; render(); return; }
+    if (S.view === 'difficulty') { S.view = 'civs'; render(); return; }
     if (S.view === 'deploy') { S.deploy = null; S.view = 'map'; render(); return; }
     const now = Date.now();
     if (now - backArmedAt < 2000) {

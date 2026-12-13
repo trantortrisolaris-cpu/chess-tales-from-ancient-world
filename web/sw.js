@@ -1,6 +1,6 @@
 /* Service worker: lets the game install as an app and run with no connection.
  * Network-first (so a new deploy is picked up as soon as you are online), cache as the fallback. */
-const VERSION = 'ancient-world-v8';
+const VERSION = 'ancient-world-v9';
 const CORE = [
   "./",
   "index.html",
@@ -14,6 +14,8 @@ const CORE = [
   "src/audio.js",
   "src/data/actions.js",
   "src/data/civs.js",
+  "src/data/commanders.js",
+  "src/data/difficulty.js",
   "src/data/history.js",
   "src/data/items.js",
   "src/data/pieceart.js",
@@ -23,6 +25,7 @@ const CORE = [
   "src/data/world.js",
   "src/engine/abilities.js",
   "src/engine/ai.js",
+  "src/engine/commander.js",
   "src/engine/battle.js",
   "src/engine/board.js",
   "src/engine/campaign.js",
