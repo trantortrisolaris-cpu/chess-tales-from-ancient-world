@@ -1,0 +1,10 @@
+{
+  "appId": "com.ataleoftheancientworld.app",
+  "appName": "A Tale of the Ancient World",
+  "webDir": "www",
+  "backgroundColor": "#0a0705",
+  "android": {
+    "backgroundColor": "#0a0705",
+    "allowMixedContent": false
+  }
+}

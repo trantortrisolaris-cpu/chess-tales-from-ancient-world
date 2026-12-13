@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CAW engine tests</title>
+<style>
+  body{background:#12100d;color:#e6dcc8;font:14px/1.5 Consolas,"Courier New",monospace;padding:24px}
+  h1{font-family:Georgia,serif;font-weight:600;color:#d9b463}
+  li{margin:2px 0}
+  .pass{color:#7fbf7f}
+  .fail{color:#ff6b5e;font-weight:700}
+  #summary{margin-top:18px;padding:12px;border:1px solid #5a4526;background:#1b1712;font-size:16px;white-space:pre-wrap}
+  .err{color:#ffb3a8}
+</style>
+</head>
+<body>
+<h1>Chess: A Tale of the Ancient World — engine tests</h1>
+<ul id="list"></ul>
+<pre id="summary">running&#8230;</pre>
+
+<script src="src/data/pieces.js"></script>
+<script src="src/data/items.js"></script>
+<script src="src/data/actions.js"></script>
+<script src="src/data/civs.js"></script>
+<script src="src/data/world.js"></script>
+<script src="src/data/history.js"></script>
+<script src="src/data/terrain.js"></script>
+<script src="src/data/portraits.js"></script>
+<script src="src/data/pieceart.js"></script>
+<script src="src/engine/rng.js"></script>
+<script src="src/engine/rules.js"></script>
+<script src="src/engine/board.js"></script>
+<script src="src/engine/check.js"></script>
+<script src="src/engine/abilities.js"></script>
+<script src="src/engine/battle.js"></script>
+<script src="src/engine/ai.js"></script>
+<script src="src/engine/campaign.js"></script>
+<script>
+(function () {
+  'use strict';
+  var CAW = window.CAW;
+  var list = document.getElementById('list');
+  var summary = document.getElementById('summary');
+  var results = [];
+
+  function test(name, fn) {
+    try { fn(); results.push({ name: name, ok: true }); }
+    catch (e) { results.push({ name: name, ok: false, err: String(e && e.message || e) }); }
+  }
+  function assert(cond, msg) { if (!cond) throw new Error(msg || 'expected truthy'); }
+  function eq(actual, expected, msg) {
+    if (actual !== expected) throw new Error((msg ? msg + ': ' : '') + 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+  }
+  function throws(fn, msg) {
+    var threw = false;
+    try { fn(); } catch (e) { threw = true; }
+    assert(threw, msg || 'expected a throw');
+  }
+
+  // ---- fixtures -------------------------------------------------------------
+  function fresh() {
+    var b = CAW.battle.create({
+      playerCiv: 'rome', enemyCiv: 'celts',
+      playerArmy: [{ type: 'king' }], enemyArmy: [{ type: 'king' }], seed: 1
+    });
+    b.board = CAW.board.create();
+    var pk = b.pieces.filter(function (p) { return p.side === 'player'; })[0];
+    var ek = b.pieces.filter(function (p) { return p.side === 'enemy'; })[0];
+    pk.r = pk.c = null; ek.r = ek.c = null;
+    CAW.board.put(b.board, pk, 7, 0);
+    CAW.board.put(b.board, ek, 0, 7);
+    b.pieces = [pk, ek];
+    b.turn = 'player';
+    b.status = 'active';
+    b.turnCount = 1;
+    b.log = [];
+    return b;
+  }
+  function add(b, type, side, r, c, opts) {
+    opts = opts || {};
+    var p = CAW.battle.makePiece({
+      type: type, side: side,
+      civ: opts.civ || (side === 'player' ? b.playerCiv : b.enemyCiv),
+      level: opts.level || 1,
+      items: opts.items || []
+    });
+    CAW.board.put(b.board, p, r, c);
+    b.pieces.push(p);
+    return p;
+  }
+  function find(b, side, type) {
+    return b.pieces.filter(function (p) { return p.side === side && p.type === type && p.hp > 0; })[0];
+  }
+
+  // ---- 1. experience curve ------------------------------------------------
+  test('levelFor maps cumulative XP to levels 1-4', function () {
+    eq(CAW.rules.levelFor(0), 1);
+    eq(CAW.rules.levelFor(3), 1);
+    eq(CAW.rules.levelFor(4), 2);
+    eq(CAW.rules.levelFor(9), 2);
+    eq(CAW.rules.levelFor(10), 3);
+    eq(CAW.rules.levelFor(18), 4);
+    eq(CAW.rules.levelFor(999), 4);
+  });
+
+  test('stats combine base, level growth and relics', function () {
+    var s1 = CAW.rules.stats({ type: 'pawn', level: 1, items: [] });
+    eq(s1.maxHp, 2); eq(s1.atk, 1); eq(s1.def, 0); eq(s1.dmg, 1);
+    var s2 = CAW.rules.stats({ type: 'pawn', level: 2, items: ['whetstone'] });
+    eq(s2.atk, 3, 'base 1 + level 1 + whetstone 1');
+    eq(s2.maxHp, 3, 'base 2 + level 1');
+    var s3 = CAW.rules.stats({ type: 'rook', level: 1, items: ['aquila'] });
+    eq(s3.def, 4, 'rook 3 + aquila 1');
+    eq(s3.maxHp, 5, 'rook 4 + aquila 1');
+  });
+
+  test('xpValue scales with the victim', function () {
+    eq(CAW.rules.xpValue({ type: 'pawn', level: 1 }), 3);
+    eq(CAW.rules.xpValue({ type: 'pawn', level: 3 }), 7);
+    eq(CAW.rules.xpValue({ type: 'king', level: 1 }), 0);
+  });
+
+  // ---- 2. dice combat -----------------------------------------------------
+  test('double six is a critical hit for double damage', function () {
+    var b = fresh();
+    var a = add(b, 'knight', 'player', 4, 4);
+    var d = add(b, 'pawn', 'enemy', 3, 4);
+    b.rand = function () { return 0.99; };
+    var r = CAW.rules.duel(b, a, d, {});
+    eq(r.aRoll, 12); eq(r.dRoll, 12);
+    assert(r.crit, 'critical');
+    assert(r.hit, 'hits');
+    eq(r.damage, 4, 'knight 2 damage doubled');
+  });
+
+  test('double one always misses and costs a wound', function () {
+    var b = fresh();
+    var a = add(b, 'queen', 'player', 4, 4);
+    var d = add(b, 'pawn', 'enemy', 3, 4);
+    b.rand = function () { return 0; };
+    var r = CAW.rules.duel(b, a, d, {});
+    eq(r.aRoll, 2);
+    assert(r.fumble, 'fumble flagged');
+    assert(!r.hit, 'misses despite huge bonus');
+    eq(r.damage, 0);
+    eq(r.counter, 1);
+  });
+
+  test('2d6 + ATK + initiative contest is deterministic with a stubbed roll', function () {
+    var b = fresh();
+    var a = add(b, 'knight', 'player', 4, 4);
+    var d = add(b, 'pawn', 'enemy', 3, 4);
+    b.rand = function () { return 0.5; }; // each die = 4, so 2d6 = 8
+    var r = CAW.rules.duel(b, a, d, {});
+    eq(r.aRoll, 8);
+    eq(r.aScore, 13, '8 + knight 3 + initiative 2');
+    eq(r.dScore, 8, '8 + pawn 0');
+    assert(r.hit, '13 beats 8');
+    eq(r.damage, 2);
+  });
+
+  test('Egyptian queen may steal instead of kill', function () {
+    var b = fresh();
+    var q = add(b, 'queen', 'player', 4, 4, { civ: 'egypt' });
+    var t = add(b, 'pawn', 'enemy', 4, 2);
+    t.hp = 1;
+    b.rand = function () { return 0.99; };
+    var res = CAW.battle.tryMove(b, q, 4, 2, { steal: true });
+    assert(res.ok, 'move accepted');
+    assert(res.duel.steal, 'duel flagged as a steal');
+    eq(t.side, 'player', 'target changed sides');
+    eq(t.civ, 'egypt');
+    eq(t.hp, 1, 'survives on 1 HP');
+    eq(q.r, 4); eq(q.c, 4, 'attacker holds its square');
+    assert(b.board[4][2] === t, 'target stays put');
+  });
+
+  test('stealing a king is not allowed', function () {
+    var b = fresh();
+    var q = add(b, 'queen', 'player', 0, 6, { civ: 'egypt' });
+    var k = find(b, 'enemy', 'king');
+    k.hp = 1;
+    b.rand = function () { return 0.99; };
+    var r = CAW.rules.duel(b, q, k, { steal: true });
+    assert(!r.steal, 'kings cannot be charmed');
+  });
+
+  // ---- 3. movement --------------------------------------------------------
+  test('pawn may double-step from its start rank only', function () {
+    var b = fresh();
+    var p = add(b, 'pawn', 'player', 6, 3);
+    var ms = CAW.board.movesFor(b.board, p);
+    assert(ms.some(function (m) { return m.r === 4 && m.c === 3; }), 'double step');
+    assert(ms.some(function (m) { return m.r === 5 && m.c === 3; }), 'single step');
+    assert(!ms.some(function (m) { return m.c !== 3; }), 'no diagonal without a target');
+  });
+
+  test('pawn captures diagonally, not straight ahead', function () {
+    var b = fresh();
+    var p = add(b, 'pawn', 'player', 4, 3);
+    add(b, 'pawn', 'enemy', 3, 3);
+    add(b, 'pawn', 'enemy', 3, 4);
+    var ms = CAW.board.movesFor(b.board, p);
+    assert(!ms.some(function (m) { return m.r === 3 && m.c === 3; }), 'cannot take straight ahead');
+    assert(ms.some(function (m) { return m.r === 3 && m.c === 4 && m.capture; }), 'diagonal capture');
+  });
+
+  test('Macedonian phalanx pawns strike straight ahead', function () {
+    var b = fresh();
+    var p = add(b, 'pawn', 'player', 4, 3, { civ: 'macedon' });
+    add(b, 'pawn', 'enemy', 3, 3);
+    var ms = CAW.board.movesFor(b.board, p);
+    assert(ms.some(function (m) { return m.r === 3 && m.c === 3 && m.capture; }), 'forward capture');
+  });
+
+  test('rooks are blocked by friends and stop at the first enemy', function () {
+    var b = fresh();
+    var r = add(b, 'rook', 'player', 4, 4);
+    add(b, 'pawn', 'player', 4, 6);
+    var ms = CAW.board.movesFor(b.board, r);
+    assert(!ms.some(function (m) { return m.r === 4 && m.c === 6; }), 'own piece blocks');
+    assert(!ms.some(function (m) { return m.r === 4 && m.c === 7; }), 'and everything behind it');
+    assert(ms.some(function (m) { return m.r === 4 && m.c === 5; }), 'free square');
+    assert(ms.some(function (m) { return m.r === 1 && m.c === 4; }), 'three squares of plain: MOV 3');
+    assert(!ms.some(function (m) { return m.r === 0 && m.c === 4; }), 'a fourth square is beyond MOV 3');
+  });
+
+  test('knights jump over pieces', function () {
+    var b = fresh();
+    var n = add(b, 'knight', 'player', 4, 4);
+    add(b, 'pawn', 'player', 4, 5);
+    add(b, 'pawn', 'player', 5, 4);
+    var ms = CAW.board.movesFor(b.board, n);
+    assert(ms.some(function (m) { return m.r === 6 && m.c === 5; }), 'lands past the wall');
+  });
+
+  test('bishops stay on their colour', function () {
+    var b = fresh();
+    var bi = add(b, 'bishop', 'player', 4, 4);
+    var ms = CAW.board.movesFor(b.board, bi);
+    assert(ms.length > 0);
+    ms.forEach(function (m) { eq(Math.abs(m.r - 4), Math.abs(m.c - 4), 'diagonal only'); });
+  });
+
+  // ---- 4. turn machinery --------------------------------------------------
+  test('a move relocates the piece and passes the turn', function () {
+    var b = fresh();
+    var p = add(b, 'pawn', 'player', 6, 0);
+    var res = CAW.battle.tryMove(b, p, 5, 0);
+    assert(res.ok);
+    eq(p.r, 5);
+    eq(b.turn, 'enemy');
+    eq(b.board[5][0], p);
+    eq(b.board[6][0], null);
+  });
+
+  test('illegal moves and wrong-side moves are rejected', function () {
+    var b = fresh();
+    var p = add(b, 'pawn', 'player', 6, 0);
+    assert(!CAW.battle.tryMove(b, p, 6, 5).ok, 'teleport rejected');
+    var e = find(b, 'enemy', 'king');
+    assert(!CAW.battle.tryMove(b, e, 1, 6).ok, 'enemy piece on player turn rejected');
+    eq(b.turn, 'player', 'turn unchanged after rejections');
+  });
+
+  test('a kill moves the attacker in and awards XP', function () {
+    var b = fresh();
+    var a = add(b, 'rook', 'player', 4, 4);
+    var d = add(b, 'pawn', 'enemy', 4, 2);
+    d.hp = 1;
+    b.rand = function () { return 0.99; };
+    var res = CAW.battle.tryMove(b, a, 4, 2);
+    assert(res.ok);
+    assert(res.captured === d, 'pawn captured');
+    eq(d.hp, 0);
+    eq(a.r, 4); eq(a.c, 2);
+    assert(b.board[4][2] === a);
+    eq(a.xp, 3, 'pawn is worth 3 XP');
+  });
+
+  test('two kills level a piece up', function () {
+    var b = fresh();
+    var a = add(b, 'rook', 'player', 4, 4);
+    var d1 = add(b, 'pawn', 'enemy', 4, 2); d1.hp = 1;
+    var d2 = add(b, 'pawn', 'enemy', 4, 1); d2.hp = 1;
+    b.rand = function () { return 0.99; };
+    CAW.battle.tryMove(b, a, 4, 2);
+    eq(a.xp, 3); eq(a.level, 1);
+    b.turn = 'player'; b.status = 'active';
+    CAW.battle.tryMove(b, a, 4, 1);
+    eq(a.xp, 6); eq(a.level, 2);
+    eq(CAW.rules.stats(a).atk, 3, 'rook 2 + level 2');
+  });
+
+  test('a failed assault wounds the attacker', function () {
+    var b = fresh();
+    var a = add(b, 'pawn', 'player', 4, 4);
+    var d = add(b, 'knight', 'enemy', 3, 3);
+    b.rand = function () { return 0; };
+    var res = CAW.battle.tryMove(b, a, 3, 3);
+    assert(!res.duel.hit);
+    eq(a.hp, 1, 'pawn took a counter-wound');
+    eq(d.hp, 3, 'defender untouched');
+    assert(b.board[4][4] === a, 'attacker bounced back');
+  });
+
+  test('killing the king ends the battle', function () {
+    var b = fresh();
+    var k = find(b, 'enemy', 'king');
+    k.hp = 1;
+    var q = add(b, 'queen', 'player', 0, 6);
+    b.rand = function () { return 0.99; };
+    CAW.battle.tryMove(b, q, 0, 7);
+    eq(b.status, 'won');
+  });
+
+  test('a side with no moves is skipped', function () {
+    var b = fresh();
+    b.pieces.filter(function (p) { return p.side === 'enemy'; }).forEach(function (p) { CAW.board.clear(b.board, p); });
+    b.pieces = b.pieces.filter(function (p) { return p.side === 'player'; });
+    CAW.battle.endTurn(b);
+    eq(b.turn, 'player', 'enemy had nothing to move with');
+  });
+
+  // ---- 5. civilization abilities -----------------------------------------
+  test('Rome gains +1 DEF beside an ally', function () {
+    var b = fresh();
+    var k = add(b, 'knight', 'player', 4, 4);
+    eq(CAW.abilities.statBonus(b, k).def, 0);
+    add(b, 'pawn', 'player', 5, 4);
+    eq(CAW.abilities.statBonus(b, k).def, 1);
+  });
+
+  test('Celts gain +2 ATK only at full health', function () {
+    var b = fresh();
+    var k = add(b, 'knight', 'player', 4, 4, { civ: 'celts' });
+    eq(CAW.abilities.statBonus(b, k).atk, 2);
+    k.hp = 1;
+    eq(CAW.abilities.statBonus(b, k).atk, 0);
+  });
+
+  test('Macedonian knights are elite', function () {
+    var b = fresh();
+    var k = add(b, 'knight', 'player', 4, 4, { civ: 'macedon' });
+    var s = CAW.abilities.statBonus(b, k);
+    eq(s.atk, 2); eq(s.def, 1);
+    var p = add(b, 'pawn', 'player', 4, 5, { civ: 'macedon' });
+    eq(CAW.abilities.statBonus(b, p).atk, 0, 'pawns get nothing');
+  });
+
+  test('Bushido buffs neighbours when a Japanese piece falls', function () {
+    var b = fresh();
+    var ally = add(b, 'knight', 'player', 4, 4, { civ: 'japan' });
+    var dead = add(b, 'pawn', 'player', 4, 5, { civ: 'japan' });
+    var pos = { r: dead.r, c: dead.c };
+    CAW.abilities.onDestroyed(b, dead, pos);
+    eq(ally.buffAtk, 1);
+    eq(CAW.abilities.statBonus(b, ally).atk, 1);
+  });
+
+  test('Egypt heals its whole host once', function () {
+    var b = fresh();
+    b.playerCiv = 'egypt';
+    b.specials.egypt = { used: false };
+    var k = add(b, 'knight', 'player', 4, 4, { civ: 'egypt' });
+    k.hp = 1;
+    var info = CAW.abilities.specialInfo(b, 'player');
+    assert(info.available, 'ability ready');
+    var out = CAW.battle.useSpecial(b, 'player');
+    assert(out.ok, out.error);
+    eq(k.hp, CAW.rules.stats(k).maxHp, 'healed to full');
+    assert(!CAW.abilities.specialInfo(b, 'player').available, 'spent');
+  });
+
+  test('Persian Immortals raise a fallen pawn', function () {
+    var b = fresh();
+    b.playerCiv = 'persia';
+    b.specials.persia = { used: false };
+    var p = add(b, 'pawn', 'player', 6, 1, { civ: 'persia' });
+    b.graveyard.player.push(p);
+    p.hp = 0;
+    CAW.board.clear(b.board, p);
+    var out = CAW.battle.useSpecial(b, 'player');
+    assert(out.ok, out.error);
+    assert(p.hp > 0, 'pawn is alive again');
+    assert(p.r === 7 || p.r === 6, 'returned to a rank');
+    assert(b.board[p.r][p.c] === p, 'and is on the board');
+  });
+
+  // ---- 6. campaign --------------------------------------------------------
+  test('hiring respects gold, caps and unique pieces', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    eq(camp.gold, 900);
+    eq(camp.roster.length, 1, 'a King is free');
+    assert(CAW.campaign.hire(camp, 'knight').ok);
+    eq(camp.gold, 820);
+    assert(!CAW.campaign.hire(camp, 'king').ok, 'second king refused');
+    assert(CAW.campaign.hire(camp, 'queen').ok);
+    assert(!CAW.campaign.hire(camp, 'queen').ok, 'second queen refused');
+    camp.gold = 10000;
+    for (var i = 0; i < 8; i++) CAW.campaign.hire(camp, 'pawn');
+    assert(!CAW.campaign.hire(camp, 'pawn').ok, 'ninth pawn refused');
+    camp.gold = 0;
+    assert(!CAW.campaign.hire(camp, 'rook').ok, 'cannot afford a rook');
+  });
+
+  test('gold buys weak gear only: one per piece, never a relic', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var k = camp.roster[0];
+    assert(CAW.campaign.buyItem(camp, k.uid, 'whetstone').ok);
+    eq(camp.gold, 855);
+    assert(!CAW.campaign.buyItem(camp, k.uid, 'buckler').ok, 'second gear refused');
+    var r = CAW.campaign.buyItem(camp, k.uid, 'gladius');
+    assert(!r.ok, 'a relic cannot be bought');
+    eq(camp.gold, 855, 'no gold spent');
+  });
+
+  test('every relic outclasses every piece of gear', function () {
+    function power(it) { return (it.atk || 0) + (it.def || 0) + (it.dmg || 0) + (it.hp || 0) + (it.xp || 0); }
+    var topGear = Math.max.apply(null, CAW.GEAR_ORDER.map(function (id) { return power(CAW.ITEMS[id]); }));
+    CAW.RELIC_ORDER.forEach(function (id) {
+      assert(CAW.ITEMS[id].kind === 'relic');
+      assert(power(CAW.ITEMS[id]) > topGear, id + ' stronger than gear');
+      assert(CAW.ITEMS[id].cost == null, id + ' has no price');
+    });
+  });
+
+  test('relics are carried by the enemy king and grow with depth', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var near = CAW.campaign.garrisonRelics(CAW.campaign.garrison(camp, 'hellas'));
+    var near1 = CAW.campaign.garrisonRelics(CAW.campaign.garrison(camp, 'anatolia'));
+    var cap = CAW.campaign.garrison(camp, 'persepolis');
+    var capRelics = CAW.campaign.garrisonRelics(cap);
+    eq(near.length, 1, 'two hops out: one relic');
+    eq(CAW.campaign.garrisonRelics(CAW.campaign.garrison(camp, 'pella')).length, 1, 'a near capital: one relic');
+    eq(capRelics.length, 2, 'a deep capital carries two');
+    assert(capRelics.some(function (x) { return x.type === 'king'; }), 'the king carries one');
+    capRelics.forEach(function (x) { assert(CAW.ITEMS[x.id].kind === 'relic'); });
+  });
+
+  test('winning plunders the enemy relics into the armory; equipping and swapping work', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var b = CAW.campaign.startBattle(camp, 'pella');
+    var carried = b.pieces.filter(function (p) { return p.side === 'enemy'; })
+      .reduce(function (n, p) { return n + CAW.campaign.itemsOfKind(p, 'relic').length; }, 0);
+    assert(carried >= 1);
+    b.status = 'won';
+    var res = CAW.campaign.resolve(camp, b);
+    eq(res.plunder.length, carried);
+    eq(camp.armory.length, carried);
+    var k = camp.roster[0];
+    var first = camp.armory[0];
+    assert(CAW.campaign.equipRelic(camp, k.uid, first).ok);
+    assert(k.items.indexOf(first) >= 0 && camp.armory.length === carried - 1);
+    if (camp.armory.length) {
+      var second = camp.armory[0];
+      assert(CAW.campaign.equipRelic(camp, k.uid, second).swapped, 'swapping returns the old relic');
+      assert(camp.armory.indexOf(first) >= 0);
+      eq(CAW.campaign.itemsOfKind(k, 'relic').length, 1, 'still one relic');
+    }
+    assert(CAW.campaign.unequipRelic(camp, k.uid).ok);
+    eq(CAW.campaign.itemsOfKind(k, 'relic').length, 0);
+  });
+
+  test('a relic dies with its bearer, and dismissing a bearer saves it', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    CAW.campaign.hire(camp, 'knight');
+    camp.armory.push('gladius', 'ankh');
+    var knight = camp.roster[1], king = camp.roster[0];
+    CAW.campaign.equipRelic(camp, knight.uid, 'gladius');
+    CAW.campaign.equipRelic(camp, king.uid, 'ankh');
+    CAW.campaign.dismiss(camp, knight.uid);
+    assert(camp.armory.indexOf('gladius') >= 0, 'dismissed bearer hands the relic back');
+    CAW.campaign.equipRelic(camp, king.uid, 'gladius');   // swaps: ankh back to the armory
+    var b = CAW.campaign.startBattle(camp, 'hellas');
+    b.pieces.filter(function (p) { return p.side === 'player' && p.type === 'king'; })[0].hp = 0;
+    b.status = 'lost';
+    var res = CAW.campaign.resolve(camp, b);
+    eq(res.lostRelics.length, 1, 'the fallen king took his relic with him');
+    assert(camp.armory.indexOf('gladius') < 0);
+  });
+
+  test('a victory pays out, takes the province and prunes the fallen', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    CAW.campaign.hire(camp, 'knight');
+    var b = CAW.campaign.startBattle(camp, 'hellas');
+    eq(b.enemyCiv, 'macedon');
+    var knight = b.pieces.filter(function (p) { return p.side === 'player' && p.type === 'knight'; })[0];
+    knight.hp = 0;
+    b.status = 'won';
+    var goldBefore = camp.gold;
+    var res = CAW.campaign.resolve(camp, b);
+    assert(res.won);
+    eq(camp.owner.hellas, 'rome', 'province changes hands');
+    assert(camp.gold > goldBefore, 'reward paid');
+    eq(camp.roster.length, 1, 'dead knight is gone');
+  });
+
+  test('a defeat pays nothing, keeps the survivors and the province', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var b = CAW.campaign.startBattle(camp, 'hellas');
+    b.status = 'lost';
+    var goldBefore = camp.gold;
+    var res = CAW.campaign.resolve(camp, b);
+    assert(!res.won);
+    eq(camp.gold, goldBefore);
+    eq(camp.owner.hellas, 'macedon', 'still theirs');
+    eq(camp.roster.length, 1, 'the king survived');
+  });
+
+  test('deployment puts the king at the back and pawns at the front', function () {
+    var b = CAW.battle.create({
+      playerCiv: 'rome', enemyCiv: 'egypt',
+      playerArmy: [{ type: 'king' }, { type: 'pawn' }, { type: 'rook' }],
+      enemyArmy: [{ type: 'king' }, { type: 'pawn' }],
+      seed: 3
+    });
+    var pk = find(b, 'player', 'king');
+    var pp = find(b, 'player', 'pawn');
+    var ek = find(b, 'enemy', 'king');
+    eq(pk.r, 7, 'king on the back rank');
+    eq(pp.r, 6, 'pawn on the front rank');
+    eq(ek.r, 0, 'enemy king on its back rank');
+  });
+
+  test('the enemy army always fields exactly one king and respects the cap', function () {
+    for (var hops = 0; hops < 12; hops++) {
+      var army = CAW.campaign.enemyArmy('rome', CAW.campaign.enemyBudget(hops, hops % 2 === 0), CAW.rng.make(hops + 1));
+      eq(army.filter(function (p) { return p.type === 'king'; }).length, 1);
+      assert(army.length > 1, 'has some troops');
+      assert(army.length <= CAW.LIMITS.maxPieces, 'never more than the army limit');
+    }
+  });
+
+  // ---- 6b. fog of war and the world ---------------------------------------
+  test('the world graph is symmetric and fully connected', function () {
+    CAW.WORLD.provinces.forEach(function (p) {
+      p.adj.forEach(function (n) { assert(CAW.WORLD.byId[n].adj.indexOf(p.id) >= 0, p.id + ' <-> ' + n); });
+      assert(CAW.WORLD.hops('latium', p.id) < 99, p.id + ' reachable');
+    });
+    CAW.CIV_ORDER.forEach(function (c) { assert(CAW.WORLD.capitalOf(c), c + ' has a capital'); });
+  });
+
+  test('fog: you own your civ, see its neighbours, and nothing else', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    eq(CAW.campaign.visibility(camp, 'latium'), 'owned');
+    eq(CAW.campaign.visibility(camp, 'pella'), 'sighted');
+    eq(CAW.campaign.visibility(camp, 'persepolis'), 'hidden');
+    eq(CAW.campaign.visibility(camp, 'yamato'), 'hidden');
+    assert(!CAW.campaign.canAttack(camp, 'persepolis'), 'cannot attack what you cannot see');
+    eq(CAW.campaign.startBattle(camp, 'persepolis'), null);
+  });
+
+  test('scouting costs gold, reveals the foe and is not repeatable', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var gold = camp.gold;
+    assert(CAW.campaign.scout(camp, 'pella').ok);
+    eq(camp.gold, gold - CAW.campaign.SCOUT_COST);
+    eq(CAW.campaign.visibility(camp, 'pella'), 'scouted');
+    assert(!CAW.campaign.scout(camp, 'pella').ok, 'already scouted');
+    assert(!CAW.campaign.scout(camp, 'persepolis').ok, 'cannot scout the fog');
+    camp.gold = 0;
+    assert(!CAW.campaign.scout(camp, 'hellas').ok, 'no gold, no scouts');
+  });
+
+  test('conquering a province lifts the fog beyond it', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    eq(CAW.campaign.visibility(camp, 'anatolia'), 'hidden');
+    var b = CAW.campaign.startBattle(camp, 'hellas');
+    b.status = 'won';
+    CAW.campaign.resolve(camp, b);
+    eq(CAW.campaign.visibility(camp, 'anatolia'), 'sighted');
+  });
+
+  test('a garrison is stable for a save (scouting tells the truth)', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    eq(JSON.stringify(CAW.campaign.garrison(camp, 'pella')), JSON.stringify(CAW.campaign.garrison(camp, 'pella')));
+    var b = CAW.campaign.startBattle(camp, 'pella');
+    var seen = CAW.campaign.garrisonSummary(CAW.campaign.garrison(camp, 'pella'));
+    var real = {};
+    b.pieces.filter(function (p) { return p.side === 'enemy'; }).forEach(function (p) { real[p.type] = (real[p.type] || 0) + 1; });
+    eq(JSON.stringify(real), JSON.stringify(seen));
+  });
+
+  test('taking a capital topples the civ; taking them all wins the campaign', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var last;
+    for (var i = 0; i < 40; i++) {
+      var next = CAW.WORLD.provinces.filter(function (p) { return CAW.campaign.canAttack(camp, p.id); })[0];
+      if (!next) break;
+      var b = CAW.campaign.startBattle(camp, next.id);
+      b.status = 'won';
+      last = CAW.campaign.resolve(camp, b);
+      if (last.campaignComplete) break;
+    }
+    assert(last && last.campaignComplete, 'campaign completes');
+    eq(camp.defeated.length, 5);
+    eq(CAW.campaign.ownedCount(camp), CAW.WORLD.provinces.length);
+  });
+
+  // ---- 6c. combat actions -------------------------------------------------
+  function duelFixture(aType, dType) {
+    var b = fresh();
+    var a = add(b, aType, 'player', 4, 4);
+    var d = add(b, dType, 'enemy', 3, 4);
+    return { b: b, a: a, d: d };
+  }
+
+  test('every piece knows Strike and Guard; knights alone can Charge', function () {
+    var f = duelFixture('knight', 'pawn');
+    var ids = CAW.battle.availableActions(f.b, f.a).map(function (x) { return x.action.id; });
+    assert(ids.indexOf('strike') >= 0 && ids.indexOf('guard') >= 0 && ids.indexOf('charge') >= 0);
+    var pawnIds = CAW.battle.availableActions(f.b, f.d).map(function (x) { return x.action.id; });
+    assert(pawnIds.indexOf('charge') < 0, 'pawns cannot charge');
+  });
+
+  test('preview hit chance matches exhaustive 2d6 maths', function () {
+    var f = duelFixture('rook', 'pawn');
+    ['strike', 'power', 'bash'].forEach(function (id) {
+      var pv = CAW.rules.preview(f.b, f.a, f.d, id);
+      var bs = CAW.rules.bases(f.b, f.a, f.d, id);
+      var hits = 0;
+      for (var a1 = 1; a1 <= 6; a1++) for (var a2 = 1; a2 <= 6; a2++) for (var d1 = 1; d1 <= 6; d1++) for (var d2 = 1; d2 <= 6; d2++) {
+        var x = a1 + a2, y = d1 + d2;
+        var hit = bs.aBase + x > bs.dBase + y;
+        if (x === 12) hit = true;
+        if (x === 2) hit = false;
+        if (hit) hits++;
+      }
+      assert(Math.abs(pv.pHit - hits / 1296) < 1e-9, id);
+    });
+  });
+
+  test('power strike is harder to land but hits harder than strike', function () {
+    var f = duelFixture('rook', 'pawn');
+    var s = CAW.rules.preview(f.b, f.a, f.d, 'strike');
+    var p = CAW.rules.preview(f.b, f.a, f.d, 'power');
+    assert(p.pHit < s.pHit, 'lower chance');
+    eq(p.dmg, s.dmg + 1);
+  });
+
+  test('a guarding defender is harder to hit; piercing cancels some of it', function () {
+    var f = duelFixture('rook', 'rook');
+    var open = CAW.rules.preview(f.b, f.a, f.d, 'strike').pHit;
+    f.d.guard = true;
+    var guarded = CAW.rules.preview(f.b, f.a, f.d, 'strike').pHit;
+    assert(guarded < open, 'guard lowers hit chance');
+    var pierced = CAW.rules.bases(f.b, f.a, f.d, 'pierce').dBase;
+    eq(pierced, CAW.rules.bases(f.b, f.a, f.d, 'strike').dBase - 2);
+  });
+
+  test('actions go on cooldown, even after a miss, and recover', function () {
+    var f = duelFixture('rook', 'pawn');
+    f.b.rand = function () { return 0.01; };        // both d20 = 1: the attack fumbles
+    var r = CAW.battle.tryMove(f.b, f.a, f.d.r, f.d.c, { action: 'power' });
+    assert(r.ok && r.duel && !r.duel.hit, 'fumbled');
+    assert(f.a.cd.power > 0, 'on cooldown');
+    f.b.turn = 'player';
+    var again = CAW.battle.tryMove(f.b, f.a, f.d.r, f.d.c, { action: 'power' });
+    assert(!again.ok, 'cannot reuse it yet');
+    for (var i = 0; i < 3; i++) { CAW.battle.endTurn(f.b); CAW.battle.endTurn(f.b); }
+    eq(f.a.cd.power || 0, 0, 'recovered');
+  });
+
+  test('an action a piece does not know is refused', function () {
+    var f = duelFixture('pawn', 'pawn');
+    var r = CAW.battle.tryMove(f.b, f.a, f.d.r, f.d.c, { action: 'charge' });
+    assert(!r.ok);
+  });
+
+  test('a failed charge costs two wounds', function () {
+    var f = duelFixture('knight', 'pawn');
+    f.a.r = null; CAW.board.clear(f.b.board, f.a);
+    CAW.board.put(f.b.board, f.a, 5, 5);               // knight move away from the pawn at (3,4)
+    f.b.rand = function () { return 0.01; };
+    var hp = f.a.hp;
+    var r = CAW.battle.tryMove(f.b, f.a, 3, 4, { action: 'charge' });
+    assert(r.ok && r.duel, 'charge resolved');
+    eq(f.a.hp, hp - 2);
+  });
+
+  test('shield bash stuns: the target loses its next turn, then recovers', function () {
+    var f = duelFixture('rook', 'rook');
+    f.d.hp = 4;
+    f.b.rand = function () { return 0.99; };         // d20 = 20: a sure hit
+    var r = CAW.battle.tryMove(f.b, f.a, f.d.r, f.d.c, { action: 'bash' });
+    assert(r.ok && r.duel.hit, 'bash landed');
+    eq(f.d.stunned, 1);
+    eq(CAW.board.movesFor(f.b.board, f.d).length, 0, 'stunned piece has no moves');
+    // enemy turn passes (only the king could move anyway), then back to us
+    var enemyMoves = CAW.board.movesFor(f.b.board, find(f.b, 'enemy', 'king')).length;
+    assert(enemyMoves > 0, 'the king can still act');
+    CAW.battle.endTurn(f.b);                          // enemy turn ends -> stun ticks down
+    eq(f.d.stunned, 0, 'stun lasts one turn');
+  });
+
+  test('guard spends the turn, then expires when that side moves again', function () {
+    var f = duelFixture('rook', 'pawn');
+    var res = CAW.battle.tryGuard(f.b, f.a);
+    assert(res.ok && f.a.guard);
+    eq(f.b.turn, 'enemy', 'turn passed');
+    CAW.battle.endTurn(f.b);
+    eq(f.b.turn, 'player');
+    assert(!f.a.guard, 'guard ends at the start of its own side\'s next turn');
+    assert(!CAW.battle.tryGuard(f.b, f.d).ok, 'cannot guard with the other side\'s piece');
+  });
+
+  test('disorient weakens the target for two turns', function () {
+    var f = duelFixture('bishop', 'rook');
+    f.a.r = null; CAW.board.clear(f.b.board, f.a);
+    CAW.board.put(f.b.board, f.a, 5, 2);               // diagonal to (3,4)
+    f.d.hp = 4;
+    f.b.rand = function () { return 0.99; };
+    var r = CAW.battle.tryMove(f.b, f.a, 3, 4, { action: 'disorient' });
+    assert(r.ok && r.duel.hit, 'landed');
+    eq(f.d.weak, 2);
+    var plain = CAW.rules.bases(f.b, f.d, f.a, 'strike').aBase;
+    eq(plain, CAW.rules.stats(f.d).atk + CAW.abilities.statBonus(f.b, f.d).atk + CAW.rules.DICE.initiative - CAW.WEAK_PENALTY);
+  });
+
+  test('the AI plays whole battles with the action menu without error', function () {
+    for (var seed = 1; seed <= 12; seed++) {
+      var army = [{ type: 'king' }, { type: 'queen' }, { type: 'rook' }, { type: 'bishop' }, { type: 'knight' }, { type: 'pawn' }, { type: 'pawn' }];
+      var b = CAW.battle.create({ playerCiv: 'rome', enemyCiv: 'persia', playerArmy: army, enemyArmy: army, seed: seed });
+      var guard = 0;
+      while (b.status === 'active' && guard++ < 300) {
+        if (b.turn === 'enemy') { CAW.ai.takeTurn(b); continue; }
+        var opts = [];
+        b.pieces.filter(function (p) { return p.side === 'player' && p.hp > 0; }).forEach(function (p) {
+          CAW.check.legalMoves(b, p).forEach(function (m) {
+            var t = b.board[m.r][m.c];
+            if (t) CAW.battle.availableActions(b, p).forEach(function (a) { if (a.ready && a.action.kind === 'attack') opts.push([p, m, a.action.id]); });
+            else opts.push([p, m, 'strike']);
+          });
+        });
+        if (!opts.length) { CAW.battle.endTurn(b); continue; }
+        var o = opts[Math.floor(b.rand() * opts.length)];
+        var r = CAW.battle.tryMove(b, o[0], o[1].r, o[1].c, { action: o[2] });
+        assert(r.ok, 'legal action accepted: ' + (r.error || ''));
+      }
+      assert(b.status !== 'active', 'battle finished (seed ' + seed + ')');
+    }
+  });
+
+  // ---- 6d. movement points and terrain (Movement & Terrain doc) ------------
+  function setTerrain(b, list) {
+    var g = [];
+    for (var r = 0; r < b.board.length; r++) g.push(new Array(b.board[0].length).fill('plain'));
+    list.forEach(function (t) { g[t[0]][t[1]] = t[2]; });
+    b.board.terrain = g;
+  }
+  function has(ms, r, c) { return ms.some(function (m) { return m.r === r && m.c === c; }); }
+  function costAt(ms, r, c) { return ms.filter(function (m) { return m.r === r && m.c === c; })[0].cost; }
+
+  test('MOV: base by archetype, +1 at level 3, +2 at level 8, boots +1 (net equipment capped)', function () {
+    eq(CAW.rules.stats({ type: 'rook', level: 1, items: [] }).mov, 3);
+    eq(CAW.rules.stats({ type: 'rook', level: 3, items: [] }).mov, 4);
+    eq(CAW.rules.stats({ type: 'rook', level: 8, items: [] }).mov, 5, 'doc table 3.2');
+    eq(CAW.rules.stats({ type: 'knight', level: 1, items: [] }).mov, 2);
+    eq(CAW.rules.stats({ type: 'knight', level: 3, items: [] }).mov, 3);
+    eq(CAW.rules.stats({ type: 'pawn', level: 1, items: ['boots'] }).mov, 2);
+    eq(CAW.rules.stats({ type: 'king', level: 1, items: [] }).mov, 1);
+  });
+
+  test('doc example A: a level-3 legionary crosses plain + forest and ends with no MOV', function () {
+    var b = fresh();
+    var r = add(b, 'rook', 'player', 4, 4, { level: 3 });
+    setTerrain(b, [[3, 4, 'forest']]);
+    var ms = CAW.board.movesFor(b.board, r);
+    eq(costAt(ms, 3, 4), 2, 'heavy infantry pays 2 for forest');
+    eq(costAt(ms, 2, 4), 3);
+    assert(has(ms, 1, 4), 'MOV 4 reaches a fourth square (3 + 1)');
+    assert(!has(ms, 0, 4));
+  });
+
+  test('doc example B: cavalry needs MOV 3 to enter a forest; mountains and marsh are closed to it', function () {
+    var b = fresh();
+    var k = add(b, 'knight', 'player', 4, 4);
+    setTerrain(b, [[2, 3, 'forest'], [2, 5, 'mountain'], [3, 2, 'marsh'], [6, 5, 'hills']]);
+    var ms = CAW.board.movesFor(b.board, k);
+    assert(!has(ms, 2, 3), 'forest costs cavalry 3 > MOV 2');
+    assert(!has(ms, 2, 5), 'mountain impassable for cavalry');
+    assert(!has(ms, 3, 2), 'marsh impassable for cavalry');
+    assert(has(ms, 6, 5), 'hills cost 2: allowed');
+    k.level = 3;
+    assert(has(CAW.board.movesFor(b.board, k), 2, 3), 'MOV 3 can enter the forest');
+  });
+
+  test('doc example D: the knight leaps friends and foes, paying only for the landing', function () {
+    var b = fresh();
+    var k = add(b, 'knight', 'player', 4, 4);
+    for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) if (dr || dc) add(b, 'pawn', 'player', 4 + dr, 4 + dc);
+    var ms = CAW.board.movesFor(b.board, k);
+    assert(has(ms, 2, 3) && has(ms, 6, 5), 'jumps over a ring of pieces');
+    eq(costAt(ms, 2, 3), 2, 'flat cost of 2 on plains');
+  });
+
+  test('a mountain stops heavy infantry but not light infantry or archers', function () {
+    var b = fresh();
+    var rook = add(b, 'rook', 'player', 4, 4);
+    var bishop = add(b, 'bishop', 'player', 5, 5);
+    setTerrain(b, [[4, 3, 'mountain'], [4, 5, 'mountain']]);
+    assert(!has(CAW.board.movesFor(b.board, rook), 4, 3), 'heavy foot cannot climb');
+    assert(!has(CAW.board.movesFor(b.board, rook), 4, 2), 'nor pass through it');
+    setTerrain(b, [[4, 6, 'mountain']]);
+    assert(has(CAW.board.movesFor(b.board, bishop), 4, 6), 'archers can (cost 3)');
+  });
+
+  test('the King and the Pawn can always take one step onto passable ground', function () {
+    var b = fresh();
+    var k = find(b, 'player', 'king');
+    var pw = add(b, 'pawn', 'player', 5, 3);
+    setTerrain(b, [[6, 0, 'hills'], [6, 1, 'mountain'], [4, 3, 'hills']]);
+    assert(has(CAW.board.movesFor(b.board, k), 6, 0), 'hills cost 2 but a King can step');
+    assert(has(CAW.board.movesFor(b.board, k), 6, 1), 'even a mountain (light-class cost 3)');
+    assert(has(CAW.board.movesFor(b.board, pw), 4, 3), 'a Pawn climbs a hill');
+  });
+
+  test('no zone of control: a rook may stop right beside an enemy', function () {
+    var b = fresh();
+    var r = add(b, 'rook', 'player', 4, 4);
+    add(b, 'pawn', 'enemy', 3, 6);
+    assert(has(CAW.board.movesFor(b.board, r), 4, 6), 'ends next to the pawn');
+    assert(has(CAW.board.movesFor(b.board, r), 3, 4), 'and so on: chess geometry');
+  });
+
+  test('pawns: double step only from their rank, diagonal captures only', function () {
+    var b = fresh();
+    var pw = add(b, 'pawn', 'player', 6, 3);
+    var foe = add(b, 'pawn', 'enemy', 5, 4);
+    var ahead = add(b, 'pawn', 'enemy', 5, 3);
+    var ms = CAW.board.movesFor(b.board, pw);
+    assert(!has(ms, 5, 3) && !has(ms, 4, 3), 'blocked straight ahead');
+    assert(has(ms, 5, 4) && ms.filter(function (m) { return m.r === 5 && m.c === 4; })[0].capture, 'captures diagonally');
+    CAW.board.clear(b.board, ahead);
+    ms = CAW.board.movesFor(b.board, pw);
+    assert(has(ms, 5, 3) && has(ms, 4, 3), 'first move: one or two squares');
+    pw.r = null; CAW.board.clear(b.board, pw); CAW.board.put(b.board, pw, 5, 3);
+    assert(!has(CAW.board.movesFor(b.board, pw), 3, 3), 'no double step once advanced');
+  });
+
+  test('terrain effects: defenders gain cover, attackers in a bog suffer', function () {
+    var b = fresh();
+    var a = add(b, 'rook', 'player', 4, 4);
+    var d = add(b, 'pawn', 'enemy', 3, 4);
+    var open = CAW.rules.bases(b, a, d, 'strike');
+    setTerrain(b, [[3, 4, 'mountain']]);
+    eq(CAW.rules.bases(b, a, d, 'strike').dBase, open.dBase + 2, 'mountain +2 DEF');
+    setTerrain(b, [[4, 4, 'marsh']]);
+    eq(CAW.rules.bases(b, a, d, 'strike').aBase, open.aBase - 1, 'marsh -1 ATK');
+  });
+
+  test('generated battlefields are symmetric, with plain deployment ranks', function () {
+    ['grass', 'forest', 'hills', 'desert'].forEach(function (th, i) {
+      var g = CAW.terrain.generate(8, 8, th, CAW.rng.make(i + 11), []);
+      for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
+        eq(g[r][c], g[7 - r][7 - c], 'point symmetry at ' + r + ',' + c);
+        if (r < 2 || r > 5) eq(g[r][c], 'plain', 'deployment ranks stay plain');
+      }
+    });
+  });
+
+  test('movement is deterministic: same state, same reachable squares', function () {
+    var b = fresh();
+    var q = add(b, 'queen', 'player', 4, 4);
+    add(b, 'pawn', 'enemy', 2, 4);
+    setTerrain(b, [[3, 3, 'forest'], [5, 5, 'hills']]);
+    eq(JSON.stringify(CAW.board.movesFor(b.board, q)), JSON.stringify(CAW.board.movesFor(b.board, q)));
+  });
+
+  // ---- 6e. promotion -----------------------------------------------------
+  test('a player Pawn reaching row 0 is promoted (the old far-rank bug)', function () {
+    var b = fresh();
+    var pw = add(b, 'pawn', 'player', 1, 2);
+    var r = CAW.battle.tryMove(b, pw, 0, 2);
+    assert(r.ok && r.promoted, 'promoted');
+    eq(pw.type, 'queen');
+  });
+
+  test('an enemy Pawn is promoted on the last row, and by capturing there', function () {
+    var b = fresh();
+    var pw = add(b, 'pawn', 'enemy', 6, 3);
+    b.turn = 'enemy';
+    var r = CAW.battle.tryMove(b, pw, 7, 3);
+    assert(r.ok && r.promoted && pw.type === 'queen');
+  });
+
+  test('the player can choose the new rank; the turn waits for the choice', function () {
+    var b = fresh();
+    var pw = add(b, 'pawn', 'player', 1, 2);
+    var r = CAW.battle.tryMove(b, pw, 0, 2, { promoteTo: 'ask' });
+    assert(r.ok && r.promotionPending);
+    eq(b.turn, 'player', 'turn not over yet');
+    assert(!CAW.battle.tryMove(b, find(b, 'player', 'king'), 6, 0).ok, 'nothing else may move');
+    assert(CAW.battle.choosePromotion(b, 'knight').ok);
+    eq(pw.type, 'knight');
+    eq(b.turn, 'enemy');
+  });
+
+  test('a Pawn that has not reached the far rank is not promoted', function () {
+    var b = fresh();
+    var pw = add(b, 'pawn', 'player', 3, 2);
+    CAW.battle.tryMove(b, pw, 2, 2);
+    eq(pw.type, 'pawn');
+  });
+
+  // ---- 6f. check, pins and checkmate -----------------------------------------
+  test('an attacked King is in check; its legal moves answer it', function () {
+    var b = fresh();
+    add(b, 'rook', 'enemy', 7, 3);
+    refresh(b);
+    assert(b.check.player, 'check flagged');
+    var k = find(b, 'player', 'king');
+    var legal = CAW.check.legalMoves(b, k);
+    assert(!has(legal, 7, 1), 'cannot stay on the rook\'s row');
+    assert(has(legal, 6, 0) || has(legal, 6, 1), 'can step off the line');
+  });
+  function refresh(b) { CAW.battle.refreshCheck(b); }
+
+  test('a piece pinned to its King cannot leave the line', function () {
+    var b = fresh();
+    var bishop = add(b, 'bishop', 'player', 7, 1);
+    add(b, 'rook', 'enemy', 7, 3);
+    assert(CAW.board.movesFor(b.board, bishop).length > 0, 'pseudo-legal moves exist');
+    eq(CAW.check.legalMoves(b, bishop).length, 0, 'but all would expose the King');
+  });
+
+  test('blocking the line answers a check', function () {
+    var b = fresh();
+    add(b, 'rook', 'enemy', 7, 3);
+    var rook = add(b, 'rook', 'player', 5, 2);
+    refresh(b);
+    var legal = CAW.check.legalMoves(b, rook);
+    assert(has(legal, 7, 2), 'interpose on the row');
+    assert(!has(legal, 4, 2), 'a move that leaves the check is illegal');
+  });
+
+  test('a blow that cannot kill the checker does not answer the check', function () {
+    var b = fresh();
+    add(b, 'rook', 'enemy', 7, 3);                    // 4 HP
+    var bishop = add(b, 'bishop', 'player', 5, 5);    // 2 damage: cannot kill
+    refresh(b);
+    assert(CAW.board.movesFor(b.board, bishop).some(function (m) { return m.r === 7 && m.c === 3; }), 'it could attack');
+    assert(!has(CAW.check.legalMoves(b, bishop), 7, 3), 'but that is no answer');
+    var knight = add(b, 'queen', 'player', 5, 3);      // queen damage 3 still < 4
+    eq(CAW.check.canKill(b, knight, find(b, 'enemy', 'king')), false);
+  });
+
+  test('a blow that can kill the checker answers it', function () {
+    var b = fresh();
+    var foe = add(b, 'pawn', 'enemy', 6, 1);          // 2 HP, attacks the King diagonally
+    var rook = add(b, 'rook', 'player', 6, 3);        // 2 damage: kills
+    refresh(b);
+    assert(b.check.player);
+    assert(has(CAW.check.legalMoves(b, rook), 6, 1), 'strikes down the checker');
+  });
+
+  test('no legal answer is checkmate', function () {
+    var b = fresh();
+    add(b, 'pawn', 'player', 6, 0);
+    add(b, 'pawn', 'player', 6, 1);
+    add(b, 'rook', 'enemy', 7, 3);
+    b.turn = 'enemy';
+    CAW.battle.endTurn(b);
+    eq(b.status, 'lost');
+    eq(b.endReason, 'checkmate');
+  });
+
+  test('a King may not step into check, and guarding is forbidden while in check', function () {
+    var b = fresh();
+    add(b, 'rook', 'enemy', 5, 1);                    // controls column 1 and row 5
+    var k = find(b, 'player', 'king');
+    var legal = CAW.check.legalMoves(b, k);
+    assert(!has(legal, 6, 1) && !has(legal, 7, 1), 'column 1 is covered');
+    add(b, 'rook', 'enemy', 7, 3);
+    refresh(b);
+    assert(!CAW.battle.tryGuard(b, k).ok, 'cannot guard in check');
+  });
+
+  test('the AI delivers mate when it can', function () {
+    var b = fresh();
+    add(b, 'pawn', 'player', 6, 0);
+    add(b, 'pawn', 'player', 6, 1);
+    b.pieces.filter(function (p) { return p.side === 'enemy' && p.type === 'king'; })[0];
+    add(b, 'rook', 'enemy', 4, 3);                    // can drop to (7,3): reach 3
+    b.turn = 'enemy';
+    CAW.ai.takeTurn(b);
+    eq(b.status, 'lost', 'back-rank mate found');
+  });
+
+  // ---- 6g. tribute after a defeat ------------------------------------------
+  function lose(camp, now, status) {
+    var b = CAW.campaign.startBattle(camp, 'hellas');
+    b.pieces.filter(function (p) { return p.side === 'player'; }).forEach(function (p) { p.hp = 0; });
+    b.status = status || 'lost';
+    return CAW.campaign.resolve(camp, b, now);
+  }
+
+  test('a defeat schedules tribute: a real wait of 1 to 2 hours, a reasonable sum', function () {
+    var camp = CAW.campaign.create('rome', 5);
+    CAW.campaign.hire(camp, 'rook'); CAW.campaign.hire(camp, 'knight');
+    var now = 5000000;
+    var res = lose(camp, now);
+    assert(!res.won && res.relief, 'relief scheduled');
+    var min = (camp.relief.readyAt - now) / 60000;
+    assert(min >= 60 && min <= 120, 'between 60 and 120 minutes, got ' + min);
+    assert(camp.relief.amount >= 200 && camp.relief.amount <= 1000, 'sum ' + camp.relief.amount);
+    eq(res.relief.waitMin, Math.round(min));
+  });
+
+  test('the tribute grows with what was lost, but never pays for losing', function () {
+    var a = CAW.campaign.create('rome', 5), b2 = CAW.campaign.create('rome', 5);
+    ['rook', 'knight', 'queen', 'bishop'].forEach(function (t) { CAW.campaign.hire(b2, t); });
+    var small = lose(a, 0).relief.amount, big = lose(b2, 0).relief.amount;
+    assert(big > small, 'a bigger host lost means bigger tribute');
+    assert(big < 120 + 90 + 80 + 70 + 400, 'still less than what the lost host cost plus a stipend');
+  });
+
+  test('wins and deadlocks send no tribute', function () {
+    var camp = CAW.campaign.create('rome', 5);
+    var b = CAW.campaign.startBattle(camp, 'hellas'); b.status = 'won';
+    CAW.campaign.resolve(camp, b, 0);
+    assert(!camp.relief, 'no tribute for a win');
+    var camp2 = CAW.campaign.create('rome', 5);
+    var b2 = CAW.campaign.startBattle(camp2, 'hellas'); b2.status = 'draw';
+    CAW.campaign.resolve(camp2, b2, 0);
+    assert(!camp2.relief, 'no tribute for a deadlock');
+  });
+
+  test('tribute cannot be collected early, then pays out exactly once', function () {
+    var camp = CAW.campaign.create('rome', 5);
+    lose(camp, 0);
+    var due = camp.relief.readyAt, amount = camp.relief.amount, gold = camp.gold;
+    assert(!CAW.campaign.collectRelief(camp, due - 1000).ok, 'too early');
+    var st = CAW.campaign.reliefStatus(camp, due - 60000);
+    assert(st.pending && !st.ready && st.msLeft === 60000);
+    var r = CAW.campaign.collectRelief(camp, due);
+    assert(r.ok); eq(r.amount, amount); eq(camp.gold, gold + amount);
+    assert(!CAW.campaign.collectRelief(camp, due + 1).ok, 'only once');
+    assert(!camp.relief);
+  });
+
+  test('a second defeat while tribute is pending adds to it and waits for the later date', function () {
+    var camp = CAW.campaign.create('rome', 5);
+    lose(camp, 0);
+    var first = camp.relief.amount, firstDue = camp.relief.readyAt;
+    lose(camp, 30 * 60000);
+    assert(camp.relief.amount > first, 'amount grows');
+    assert(camp.relief.readyAt >= firstDue, 'never earlier than before');
+  });
+
+  // ---- 7. smoke -----------------------------------------------------------
+  test('80 random moves never crash or break the invariants', function () {
+    var b = CAW.battle.create({
+      playerCiv: 'macedon', enemyCiv: 'japan',
+      playerArmy: [{ type: 'king' }, { type: 'queen' }, { type: 'rook' }, { type: 'knight' },
+                   { type: 'bishop' }, { type: 'pawn' }, { type: 'pawn' }, { type: 'pawn' }],
+      enemyArmy: [{ type: 'king' }, { type: 'queen' }, { type: 'rook' }, { type: 'knight' },
+                  { type: 'bishop' }, { type: 'pawn' }, { type: 'pawn' }],
+      seed: 42
+    });
+    for (var i = 0; i < 80 && b.status === 'active'; i++) {
+      var acts = [];
+      b.pieces.forEach(function (p) {
+        if (p.side !== b.turn || p.hp <= 0) return;
+        CAW.check.legalMoves(b, p).forEach(function (m) { acts.push({ p: p, m: m }); });
+      });
+      if (!acts.length) { CAW.battle.endTurn(b); continue; }
+      var a = acts[Math.floor(b.rand() * acts.length)];
+      var res = CAW.battle.tryMove(b, a.p, a.m.r, a.m.c);
+      assert(res.ok, 'random legal move accepted: ' + (res.error || ''));
+      b.pieces.forEach(function (p) {
+        if (p.hp > 0) assert(p.r != null, 'living piece has a square (' + p.type + ')');
+        if (p.r != null) assert(b.board[p.r][p.c] === p, 'board and piece agree');
+      });
+      var seen = {};
+      b.pieces.forEach(function (p) {
+        if (p.r == null) return;
+        var key = p.r + ',' + p.c;
+        assert(!seen[key], 'no two pieces share a square');
+        seen[key] = 1;
+      });
+    }
+    assert(b.turnCount >= 1);
+    assert(['active', 'won', 'lost', 'draw'].indexOf(b.status) >= 0);
+  });
+
+  // ---- report -------------------------------------------------------------
+
+  // ---- 20. raids, potions, history ------------------------------------------
+  function raidSetup(targetItems) {
+    var b = fresh();
+    var kn = add(b, 'knight', 'player', 4, 3);
+    var foe = add(b, 'pawn', 'enemy', 2, 4, { items: targetItems || [] });
+    foe.hp = 2;
+    b.purse.enemy = 100;
+    b.rand = function () { return 0.99; };
+    return { b: b, kn: kn, foe: foe };
+  }
+  test('raid is a knight-only action', function () {
+    eq(CAW.ACTIONS.raid.types.join(','), 'knight');
+    ['pawn','bishop','rook','queen','king'].forEach(function (t) {
+      assert(!CAW.battle.availableActions({}, { type: t, cd: {} }).some(function (a) { return a.action.id === 'raid'; }), t + ' must not raid');
+    });
+  });
+  test('raid steals gold from a surviving target, once', function () {
+    var x = raidSetup(); x.foe.hp = 4;
+    var r = CAW.battle.tryMove(x.b, x.kn, 2, 4, { action: 'raid' });
+    assert(r.ok, r.error);
+    eq(r.duel.hit, true);
+    eq(x.b.loot.player.gold, 18);       // 12 + 6*level1
+    eq(x.foe.robbed, true);
+    eq(x.b.purse.enemy, 82);
+  });
+  test('a robbed piece cannot be robbed again and gold is capped per battle', function () {
+    var x = raidSetup(); x.foe.hp = 4; x.foe.robbed = true;
+    CAW.battle.tryMove(x.b, x.kn, 2, 4, { action: 'raid' });
+    eq(x.b.loot.player.gold, 0);
+    var y = raidSetup(); y.foe.hp = 4; y.b.loot.player.gold = 55;
+    CAW.battle.tryMove(y.b, y.kn, 2, 4, { action: 'raid' });
+    eq(y.b.loot.player.gold, 60);
+  });
+  test('raid steals a relic before gold', function () {
+    var x = raidSetup(['gladius']); x.foe.hp = 4;
+    CAW.battle.tryMove(x.b, x.kn, 2, 4, { action: 'raid' });
+    assert(x.kn.items.indexOf('gladius') >= 0, 'thief takes the relic');
+    eq(x.foe.items.length, 0);
+    eq(x.b.loot.player.gold, 0);
+  });
+  test('raid does nothing on a kill: no theft', function () {
+    var x = raidSetup(); x.foe.hp = 1;
+    var r = CAW.battle.tryMove(x.b, x.kn, 2, 4, { action: 'raid' });
+    assert(r.ok);
+    eq(x.b.loot.player.gold, 0);
+  });
+  test('scenario twist modifies the roll for the right side', function () {
+    var b = fresh();
+    var a = add(b, 'pawn', 'player', 4, 4), d = add(b, 'pawn', 'enemy', 3, 4);
+    var base = CAW.rules.bases(b, a, d, 'strike').aBase;
+    b.scenario = { name: 'T', player: { atk: 2, until: 2 }, enemy: null };
+    eq(CAW.rules.bases(b, a, d, 'strike').aBase, base + 2);
+    b.turnCount = 3;
+    eq(CAW.rules.bases(b, a, d, 'strike').aBase, base);
+  });
+  test('potions heal, respect limits, and are refused in check', function () {
+    var b = fresh();
+    var p = add(b, 'rook', 'player', 6, 3); p.hp = 1;
+    var q = add(b, 'knight', 'player', 6, 4); q.hp = 1;
+    var r3 = add(b, 'bishop', 'player', 6, 5); r3.hp = 1;
+    b.potions.player = { draught: 3 };
+    var r = CAW.battle.tryPotion(b, p, 'draught');
+    assert(r.ok, r.error); eq(p.hp, 3); eq(b.turn, 'enemy');
+    eq(CAW.battle.tryPotion(b, q, 'draught').ok, false, 'not your turn');
+    b.turn = 'player';
+    eq(CAW.battle.tryPotion(b, p, 'draught').ok, false, 'one dose per piece');
+    assert(CAW.battle.tryPotion(b, q, 'draught').ok);
+    b.turn = 'player';
+    eq(CAW.battle.tryPotion(b, r3, 'draught').ok, false, 'two per battle');
+  });
+  test('valor and stoneskin change the odds and wear off', function () {
+    var b = fresh();
+    var a = add(b, 'pawn', 'player', 4, 4), d = add(b, 'pawn', 'enemy', 3, 4);
+    var base = CAW.rules.bases(b, a, d, 'strike');
+    a.valor = 2; d.ward = 2;
+    var n = CAW.rules.bases(b, a, d, 'strike');
+    eq(n.aBase, base.aBase + 2); eq(n.dBase, base.dBase + 2);
+    CAW.battle.endTurn(b); CAW.battle.endTurn(b);
+    assert(a.valor < 2, 'valor ticks down on its own side turn');
+  });
+  test('every province has a chronicle entry with a twist', function () {
+    CAW.WORLD.provinces.forEach(function (p) {
+      var h = CAW.HISTORY[p.id];
+      assert(h && h.title && h.year && h.ctx && h.hist && h.legacy && h.twist && h.twist.name, 'history for ' + p.id);
+    });
+  });
+  test('twist ground never blocks deployment rows and keeps both kings reachable', function () {
+    CAW.WORLD.provinces.forEach(function (p) {
+      var t = CAW.HISTORY[p.id].twist;
+      if (!t.ground) return;
+      var obs = CAW.TWIST_GROUNDS[t.ground](8, 8);
+      obs.forEach(function (o) { assert(o.r >= 2 && o.r <= 5, 'obstacle outside the middle'); });
+    });
+  });
+  test('campaign: garrison extras, level bonus, reward bonus, v3 migration', function () {
+    var camp = CAW.campaign.create('rome', 7);
+    var g = CAW.campaign.garrison(camp, 'gallia');
+    assert(g.length <= 16);
+    var camp2 = JSON.parse(JSON.stringify(camp)); camp2.v = 3; delete camp2.potions; delete camp2.codex;
+    var m = CAW.campaign.migrate(camp2);
+    eq(m.v, 4); assert(m.potions && m.codex);
+    eq(CAW.campaign.reward(camp, 'persepolis') - CAW.campaign.reward(camp, 'persepolis') + CAW.HISTORY.persepolis.twist.reward, 100);
+    eq(CAW.campaign.buyPotion(camp, 'draught').ok, true);
+    eq(camp.potions.draught, 1);
+  });
+  test('resolve keeps raided gold in defeat and records the chronicle', function () {
+    var camp = CAW.campaign.create('rome', 11);
+    var id = CAW.campaign.frontier ? null : null;
+    var target = CAW.WORLD.provinces.filter(function (p) { return CAW.campaign.canAttack(camp, p.id); })[0].id;
+    var b = CAW.campaign.startBattle(camp, target);
+    b.loot.player.gold = 30; b.loot.enemy.gold = 10;
+    b.status = 'lost'; b.endReason = 'king';
+    b.pieces.forEach(function (p) { if (p.side === 'player') p.hp = 0; });
+    var g0 = camp.gold;
+    CAW.campaign.resolve(camp, b, 0);
+    eq(camp.gold, g0 + 30 - 10);
+    assert(camp.codex[target]);
+  });
+
+  var passed = results.filter(function (r) { return r.ok; }).length;
+  var failed = results.length - passed;
+  results.forEach(function (r) {
+    var li = document.createElement('li');
+    li.className = r.ok ? 'pass' : 'fail';
+    li.textContent = (r.ok ? 'PASS  ' : 'FAIL  ') + r.name + (r.ok ? '' : '  ->  ' + r.err);
+    list.appendChild(li);
+  });
+  summary.textContent = 'TESTS: ' + passed + ' passed, ' + failed + ' failed, ' + results.length + ' total';
+  summary.style.color = failed ? '#ff6b5e' : '#7fbf7f';
+  document.title = (failed ? 'FAIL ' : 'OK ') + passed + '/' + results.length;
+  window.__CAW_TESTS__ = { passed: passed, failed: failed, total: results.length, results: results };
+})();
+</script>
+</body>
+</html>

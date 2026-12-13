@@ -1,0 +1,1679 @@
+/* UI and flow for Chess: A Tale of the Ancient World. */
+(function () {
+  'use strict';
+  const CAW = window.CAW;
+  const screenEl = document.getElementById('screen');
+  const modalEl = document.getElementById('modal-root');
+  const toastEl = document.getElementById('toast');
+  const SAVE_KEY = 'caw_campaign_v2';
+
+  const S = {
+    view: 'title',
+    pick: 'rome',
+    camp: null,
+    battle: null,
+    deploy: null,    // { rows, cols, obstacles, terrain, pieces: [{uid,type}], placements: {uid:{r,c}}, selected: uid }
+    selected: null,
+    moves: [],
+    steal: false,
+    selProv: null,   // province selected on the world map
+    inspect: null,   // an enemy piece being inspected in battle
+    reliefSeen: false,
+    mapFull: false,  // true = whole-world overview, false = camera on the explored frontier
+    menu: null,      // open action menu: { uid, r, c }
+    busy: false,
+    resultShown: false,
+    enemyAttack: null  // { from: {r,c}, to: {r,c} } — flecha indicativa del ataque enemigo
+  };
+
+  /* ---------------------------------------------------------------- helpers */
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch];
+    });
+  }
+  const FILES = 'abcdefgh';
+
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2400);
+  }
+
+  function save() {
+    if (!S.camp) return;
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(S.camp)); } catch (e) { /* private mode */ }
+  }
+  function loadSave() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      let c = JSON.parse(raw);
+      if (!c || !c.civId || !Array.isArray(c.roster) || !c.owner || !Array.isArray(c.armory)) return null;
+      c = CAW.campaign.migrate(c);
+      if (!c) return null;
+      return c;
+    } catch (e) { return null; }
+  }
+
+  function modal(html) {
+    modalEl.innerHTML = '<div class="modal-backdrop"><div class="modal-card">' + html + '</div></div>';
+  }
+  function closeModal() { modalEl.innerHTML = ''; }
+
+  /* ------------------------------------------------------------ top bar */
+  function updateTopbar() {
+    const el = document.getElementById('topbar');
+    if (S.view === 'battle' && S.battle) {
+      const b = S.battle;
+      el.innerHTML =
+        '<div class="brand">A Tale of the Ancient World</div>' +
+        '<div class="top-right"><span class="chip">Turn ' + b.turnCount + '</span></div>';
+    } else if (S.view === 'map' && S.camp) {
+      const mine = CAW.CIVS[S.camp.civId];
+      el.innerHTML =
+        '<div class="brand">A Tale of the Ancient World</div>' +
+        '<div class="top-right"><span class="chip">' + mine.name + '</span>' +
+        '<span class="purse"><span class="coin"></span>' + S.camp.gold + '</span></div>';
+    } else {
+      el.innerHTML = '';
+    }
+  }
+
+  /* ------------------------------------------------------------ title */
+  function viewTitle() {
+    const hasSave = !!loadSave();
+    return '<div class="title-screen">' +
+      '<div class="ornament">&#10022;</div>' +
+      '<p class="kicker">A Chess Tale</p>' +
+      '<h1 class="title-xl">The Ancient World</h1>' +
+      '<p class="lede">Build a host. Roll the die. March across the ancient world.</p>' +
+      '<div class="btn-row">' +
+        '<button class="btn" data-act="new">New Campaign</button>' +
+        (hasSave ? '<button class="btn ghost" data-act="continue">Continue</button>' : '') +
+        '<button class="btn ghost" data-act="help">Rules</button>' +
+      '</div>' +
+      '<div class="title-foot">Wounds, relics and d20 duels — chess with a blade in its teeth</div>' +
+    '</div>';
+  }
+
+  /* ------------------------------------------------------------ civ select */
+  function viewCivs() {
+    const cards = CAW.CIV_ORDER.map(function (id) {
+      const c = CAW.CIVS[id];
+      const sel = S.pick === id ? ' selected' : '';
+      return '<button class="civ-card' + sel + '" data-act="pick" data-civ="' + id + '" ' +
+        'style="--civ:' + c.color + '">' +
+        '<span class="civ-glyph">' + ico('king', id, 'player') + '</span>' +
+        '<span class="civ-name">' + c.name + '</span>' +
+        '<span class="civ-epithet">' + c.epithet + '</span>' +
+        '<div class="civ-portrait" role="img" aria-label="' + esc(c.king) + '">' + CAW.portrait(id) + '</div>' +
+        '<span class="civ-king">' + c.king + ' · <i>' + c.kingTitle + '</i></span>' +
+        '<span class="civ-ability">' + c.ability + '</span>' +
+        '<span class="civ-desc">' + c.abilityDesc + '</span>' +
+        '<span class="civ-motto">“' + c.motto + '”</span>' +
+      '</button>';
+    }).join('');
+
+    return '<div class="page-head">' +
+        '<p class="kicker">Step One</p>' +
+        '<h2>Choose your civilization</h2>' +
+        '<p class="sub">Your King is fixed. Everything else is bought with gold.</p>' +
+      '</div>' +
+      '<div class="civ-grid">' + cards + '</div>' +
+      '<div class="sticky-actions">' +
+        '<button class="btn" data-act="march">March as ' + CAW.CIVS[S.pick].name + '</button>' +
+        '<button class="btn ghost" data-act="to-title">Back</button>' +
+      '</div>';
+  }
+
+  /* ------------------------------------------------------------ map */
+  const TERRAIN_NAME = { grass: 'Open plains', desert: 'Desert', forest: 'Forest', hills: 'Hills' };
+
+  function mapSvg(camp) {
+    const Wd = CAW.WORLD, win = Wd.win, C = CAW.campaign;
+    const my = CAW.CIVS[camp.civId];
+    const vis = {};
+    Wd.provinces.forEach(function (p) { vis[p.id] = C.visibility(camp, p.id); });
+
+    // Camera: frame the explored lands (or the whole world on request).
+    // Phones get a taller, nearly square window and larger tap targets.
+    const narrow = window.innerWidth < 720;
+    const boxW = narrow ? Math.max(280, window.innerWidth - 24) : Math.min(1280, window.innerWidth - 80);
+    const ratio = narrow ? 0.95 : win.height / win.width;
+    let vb = { x: 0, y: 0, w: win.width, h: win.height };
+    const seen = Wd.provinces.filter(function (p) { return vis[p.id] !== 'hidden'; });
+    if (S.mapFull) {
+      vb = narrow ? { x: 0, y: 0, w: win.width, h: win.height } : vb;     // the whole world, letterboxed on phones
+    } else if (seen.length) {
+      const xs = seen.map(function (p) { return p.x; }), ys = seen.map(function (p) { return p.y; });
+      const minx = Math.min.apply(null, xs), maxx = Math.max.apply(null, xs);
+      const miny = Math.min.apply(null, ys), maxy = Math.max.apply(null, ys);
+      const padX = narrow ? 110 : 320, padY = narrow ? 120 : 190;
+      let w = Math.max(narrow ? 300 : 460, (maxx - minx) + padX);
+      if (w * ratio < (maxy - miny) + padY) w = ((maxy - miny) + padY) / ratio;
+      const h = w * ratio;
+      vb = { w: w, h: h, x: (minx + maxx) / 2 - w / 2, y: (miny + maxy) / 2 - h / 2 };
+    }
+    if (S.mapFull && narrow) { vb.h = vb.w * ratio; vb.y = (win.height - vb.h) / 2; }
+    // marker scale: keep labels ~12.5px (phone) / 14px (desktop) whatever the zoom
+    const ps = boxW / vb.w;
+    const k = Math.max(0.3, (narrow ? 12.5 : 14) / (15 * ps));
+    const f = function (n) { return +(n * k).toFixed(1); };
+
+    const holes = Wd.provinces.filter(function (p) { return vis[p.id] !== 'hidden'; }).map(function (p) {
+      return '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + (vis[p.id] === 'owned' ? 82 : 60) + '"></circle>';
+    }).join('');
+
+    const washes = Wd.regions.map(function (r) {
+      return r.e.map(function (e) {
+        return '<ellipse class="wash ' + r.kind + '" cx="' + e.x + '" cy="' + e.y + '" rx="' + e.rx + '" ry="' + e.ry + '"></ellipse>';
+      }).join('');
+    }).join('');
+
+    const peaks = Wd.mountains.map(function (chain) {
+      return chain.map(function (m) {
+        return 'M' + (m.x - 4.5) + ',' + (m.y + 3) + 'L' + m.x + ',' + (m.y - 4.5) + 'L' + (m.x + 4.5) + ',' + (m.y + 3);
+      }).join('');
+    }).join('');
+
+    const seaLabels = Wd.seas.map(function (t) {
+      return '<text class="sea-label" x="' + t.x + '" y="' + t.y + '">' + t.t + '</text>';
+    }).join('');
+
+    const roads = Wd.edges.filter(function (e) {
+      return vis[e[0]] !== 'hidden' && vis[e[1]] !== 'hidden';
+    }).map(function (e) {
+      const a = Wd.byId[e[0]], b = Wd.byId[e[1]];
+      const mine = vis[e[0]] === 'owned' && vis[e[1]] === 'owned';
+      return '<line class="road' + (mine ? ' mine' : '') + '" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"></line>';
+    }).join('');
+
+    const nodes = Wd.provinces.filter(function (p) { return vis[p.id] !== 'hidden'; }).map(function (p) {
+      const v = vis[p.id];
+      const owner = CAW.CIVS[camp.owner[p.id]];
+      const atk = v === 'sighted' || v === 'scouted';
+      const color = v === 'owned' ? my.color : (v === 'scouted' ? owner.color : '#3a3326');
+      const mark = v === 'sighted' ? '?' : (p.capital ? '♚' : (v === 'owned' ? '✓' : '⚔'));
+      const side = p.lbl || 's';
+      const lx = side === 'e' ? p.x + f(27) : (side === 'w' ? p.x - f(27) : p.x);
+      const ly = side === 'n' ? p.y - f(19) : (side === 's' ? p.y + f(30) : p.y + f(5));
+      const anchor = side === 'e' ? 'start' : (side === 'w' ? 'end' : 'middle');
+      const sub = v === 'scouted' ? '<text class="psub" x="' + lx + '" y="' + (ly + f(13)) + '" text-anchor="' + anchor + '" style="font-size:' + f(11) + 'px">' + owner.name + '</text>' : '';
+      return '<g class="prov ' + v + (atk ? ' atk' : '') + (S.selProv === p.id ? ' sel' : '') + '" data-act="prov" data-id="' + p.id + '" style="--civ:' + color + '">' +
+        '<circle class="hit" cx="' + p.x + '" cy="' + p.y + '" r="' + f(30) + '"></circle>' +
+        '<circle class="ring" cx="' + p.x + '" cy="' + p.y + '" r="' + f(21) + '"></circle>' +
+        '<circle class="core" cx="' + p.x + '" cy="' + p.y + '" r="' + f(p.capital ? 14 : 11) + '"></circle>' +
+        '<text class="mark" x="' + p.x + '" y="' + (p.y + 0.5) + '" style="font-size:' + f(v === 'sighted' ? 17 : 14) + 'px">' + mark + '</text>' +
+        '<text class="plabel" x="' + lx + '" y="' + ly + '" text-anchor="' + anchor + '" style="font-size:' + f(15) + 'px;stroke-width:' + f(4) + 'px">' + esc(p.name) + '</text>' + sub +
+      '</g>';
+    }).join('');
+
+    return '<svg class="worldmap" style="aspect-ratio:' + (vb.w / vb.h).toFixed(3) + '" viewBox="' + vb.x.toFixed(1) + ' ' + vb.y.toFixed(1) + ' ' + vb.w.toFixed(1) + ' ' + vb.h.toFixed(1) + '" preserveAspectRatio="xMidYMid meet" aria-label="Map of the ancient world">' +
+      '<defs>' +
+        '<linearGradient id="sea2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#21495a"/><stop offset="1" stop-color="#0b1b25"/></linearGradient>' +
+        '<linearGradient id="land2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a9a6e"/><stop offset="1" stop-color="#5f5c3e"/></linearGradient>' +
+        '<clipPath id="landclip"><path clip-rule="evenodd" d="' + Wd.landPath + '"/></clipPath>' +
+        '<filter id="fogblur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="26"/></filter>' +
+        '<filter id="clouds" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.009 0.018" numOctaves="3" seed="7"/>' +
+          '<feColorMatrix type="matrix" values="0 0 0 0 .6  0 0 0 0 .66  0 0 0 0 .72  1.1 0 0 0 -.3"/></filter>' +
+        '<mask id="fogmask" maskUnits="userSpaceOnUse" x="-600" y="-600" width="' + (win.width + 1200) + '" height="' + (win.height + 1200) + '"><rect x="-600" y="-600" width="' + (win.width + 1200) + '" height="' + (win.height + 1200) + '" fill="#fff"/><g fill="#000" filter="url(#fogblur)">' + holes + '</g></mask>' +
+      '</defs>' +
+      '<rect x="-600" y="-600" width="' + (win.width + 1200) + '" height="' + (win.height + 1200) + '" fill="url(#sea2)"></rect>' +
+      '<path class="land" fill-rule="evenodd" d="' + Wd.landPath + '" fill="url(#land2)"></path>' +
+      '<path class="land isle" d="' + Wd.islandPath + '" fill="url(#land2)"></path>' +
+      '<g clip-path="url(#landclip)">' + washes + '</g>' +
+      '<path class="peaks" d="' + peaks + '"></path>' +
+      Wd.rivers.map(function (d) { return '<path class="river" d="' + d + '"></path>'; }).join('') +
+      seaLabels +
+      roads +
+      '<rect class="fog" x="-600" y="-600" width="' + (win.width + 1200) + '" height="' + (win.height + 1200) + '" mask="url(#fogmask)"></rect>' +
+      '<rect class="fog-clouds" x="-600" y="-600" width="' + (win.width + 1200) + '" height="' + (win.height + 1200) + '" filter="url(#clouds)" mask="url(#fogmask)"></rect>' +
+      nodes +
+    '</svg>';
+  }
+
+  /* A piece drawn in its civilization's own style. */
+  function ico(type, civId, side) { return CAW.pieceIcon(type, civId, side || 'player'); }
+
+  function itemChips(ids) {
+    if (!ids || !ids.length) return '<span class="no-items">no gear or relics</span>';
+    return ids.map(function (id) {
+      const it = CAW.ITEMS[id];
+      if (!it) return esc(id);
+      return '<span class="item-chip ' + it.kind + '" title="' + esc(it.desc) + '">' + (it.kind === 'relic' ? '✦ ' : '') + esc(it.name) + '</span>';
+    }).join('');
+  }
+
+  function fmtDuration(ms) {
+    const t = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+    return (h ? h + 'h ' : '') + (h || m ? String(m).padStart(h ? 2 : 1, '0') + 'm ' : '') + String(sec).padStart(2, '0') + 's';
+  }
+
+  /* Tribute from the homeland after a defeat: a real-time wait of 1-2 hours. */
+  function reliefCard(camp) {
+    const st = CAW.campaign.reliefStatus(camp);
+    if (!st.pending) return '';
+    if (st.ready) {
+      return '<div class="relief-card ready">' +
+        '<div><b>Tribute has arrived</b><span>Your homeland sends <b>' + st.amount + ' gold</b> to rebuild the host.</span></div>' +
+        '<button class="btn" data-act="collect-relief">Collect ' + st.amount + ' gold</button></div>';
+    }
+    return '<div class="relief-card">' +
+      '<div><b>Tribute from home</b><span>+' + st.amount + ' gold arrive in <em data-relief-clock>' + fmtDuration(st.msLeft) + '</em></span></div>' +
+      '<div class="relief-bar"><i data-relief-bar style="width:' + Math.round(st.progress * 100) + '%"></i></div></div>';
+  }
+
+  function tickRelief() {
+    if (!S.camp || S.view !== 'map') return;
+    const st = CAW.campaign.reliefStatus(S.camp);
+    if (!st.pending) return;
+    if (st.ready) {
+      if (!S.reliefSeen) { S.reliefSeen = true; toast('Your homeland\'s tribute has arrived!'); }
+      if (document.querySelector('[data-relief-clock]')) render();
+      return;
+    }
+    const clock = document.querySelector('[data-relief-clock]');
+    if (clock) clock.textContent = fmtDuration(st.msLeft);
+    const bar = document.querySelector('[data-relief-bar]');
+    if (bar) bar.style.width = Math.round(st.progress * 100) + '%';
+  }
+
+  function rosterRow(r) {
+    const base = CAW.PIECES[r.type];
+    const s = CAW.rules.stats(r);
+    const items = itemChips(r.items);
+    return '<div class="roster-row">' +
+      '<span class="roster-glyph">' + ico(r.type, S.camp.civId, 'player') + '</span>' +
+      '<div class="roster-meta">' +
+        '<div><b>' + CAW.pieceName(r.type, S.camp.civId) + '</b><span class="lv-chip">Lv ' + r.level + '</span></div>' +
+        '<div class="roster-stats">ATK ' + s.atk + ' · DEF ' + s.def + ' · DMG ' + s.dmg + ' · HP ' + s.maxHp + '</div>' +
+        '<div class="roster-items">' + items + '</div>' +
+      '</div>' +
+      '<div class="roster-actions">' +
+        '<button class="mini" data-act="relic" data-uid="' + r.uid + '" title="Quartermaster: gear and relics">&#10022;</button>' +
+        (r.type !== 'king' ? '<button class="mini danger" data-act="dismiss" data-uid="' + r.uid + '" title="Dismiss">&#215;</button>' : '') +
+      '</div>' +
+    '</div>';
+  }
+
+  function shopButtons(camp) {
+    let out = '';
+    const missingKing = !camp.roster.some(function (r) { return r.type === 'king'; });
+    if (missingKing) {
+      out += '<button class="shop-item" data-act="hire" data-type="king">' +
+        '<span class="glyph">' + ico('king', S.camp.civId) + '</span>' +
+        '<span class="shop-meta"><b>King</b><small>free · restore your line</small></span>' +
+        '<span class="plus">+</span></button>';
+    }
+    out += CAW.PIECE_ORDER.filter(function (t) { return t !== 'king'; }).map(function (t) {
+      const p = CAW.PIECES[t];
+      const dis = camp.gold < p.cost ? ' disabled' : '';
+      return '<button class="shop-item" data-act="hire" data-type="' + t + '"' + dis + '>' +
+        '<span class="glyph">' + ico(t, camp.civId) + '</span>' +
+        '<span class="shop-meta"><b>' + p.name + '</b><small>' + p.cost + ' gold · ' + p.hp + ' HP</small></span>' +
+        '<span class="plus">+</span></button>';
+    }).join('');
+    return out;
+  }
+
+  function armoryPanel(camp) {
+    return '<h4 class="shop-title">Armory <small>(spoils only)</small></h4>' +
+      (camp.armory.length
+        ? '<div class="armory">' + camp.armory.map(function (id) {
+            return '<span class="item-chip relic" title="' + esc(CAW.ITEMS[id].desc) + '">✦ ' + esc(CAW.ITEMS[id].name) + '</span>';
+          }).join('') + '</div>'
+        : '<p class="hint">Empty. Relics cannot be bought — plunder them from enemies.</p>');
+  }
+
+  function glyphCounts(army, civId) {
+    const counts = CAW.campaign.garrisonSummary(army);
+    return CAW.PIECE_ORDER.filter(function (t) { return counts[t]; }).map(function (t) {
+      return '<span class="gc"><i>' + ico(t, civId, 'enemy') + '</i>×' + counts[t] + '</span>';
+    }).join('');
+  }
+
+  function relicNote(army) {
+    const rel = CAW.campaign.garrisonRelics(army);
+    if (!rel.length) return '<p class="hint relic-note none">No famous relics are carried here.</p>';
+    return '<p class="hint relic-note">✦ Relics to plunder: ' + rel.map(function (x) {
+      return '<b>' + esc(CAW.ITEMS[x.id].name) + '</b> <span>(' + CAW.PIECES[x.type].name + ')</span>';
+    }).join(', ') + '</p>';
+  }
+
+  function provCard(camp) {
+    const C = CAW.campaign;
+    const id = S.selProv;
+    if (!id) {
+      return '<div class="prov-card empty"><h4>The Frontier</h4>' +
+        '<p>Tap a bordering land. Provinces beside your realm are <b>sighted</b>, but you will not know who holds them — or how strongly — until you scout.</p></div>';
+    }
+    const p = CAW.WORLD.byId[id];
+    const v = C.visibility(camp, id);
+    const terrain = TERRAIN_NAME[p.terrain] || 'Plains';
+    if (v === 'owned') {
+      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip">Yours</span></div>' +
+        '<p class="hint">' + terrain + (p.capital ? ' · your capital' : '') + '. Under your banner.</p></div>';
+    }
+    if (v === 'hidden') {
+      return '<div class="prov-card empty"><h4>Unknown land</h4><p>Hidden in the fog.</p></div>';
+    }
+    const reward = C.reward(camp, id);
+    if (v === 'sighted') {
+      return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4><span class="chip unknown">Unknown force</span></div>' +
+        '<p class="hint">' + terrain + '. Campfires on the horizon — you cannot tell whose, or how many.</p>' +
+        '<div class="prov-actions">' +
+          '<button class="btn small" data-act="scout" data-id="' + id + '"' + (camp.gold < C.SCOUT_COST ? ' disabled' : '') + '>Send scouts · ' + C.SCOUT_COST + 'g</button>' +
+          '<button class="btn ghost small" data-act="fight" data-id="' + id + '">March blind</button>' +
+        '</div></div>';
+    }
+    const civ = CAW.CIVS[camp.owner[id]];
+    const army = C.garrison(camp, id);
+    const ratio = C.provinceBudget(camp, id) / Math.max(1, C.armyValue(camp));
+    const odds = ratio < 0.7 ? 'Weakly held' : (ratio < 1 ? 'An even match' : (ratio < 1.4 ? 'Strongly held' : 'Overwhelming'));
+    const lvl = army[0].level || 1;
+    return '<div class="prov-card"><div class="prov-title"><h4>' + esc(p.name) + '</h4>' +
+        '<span class="chip" style="border-color:' + civ.color + '">' + civ.name + '</span></div>' +
+      '<p class="hint">' + terrain + ' · ' + civ.king + (p.capital ? ' · <b>capital</b>' : '') +
+        (camp.defeated.indexOf(civ.id) >= 0 ? ' · leaderless' : '') + '</p>' +
+      '<div class="garrison">' + glyphCounts(army, civ.id) + '<span class="odds">' + odds + (lvl > 1 ? ' · veterans Lv ' + lvl : '') + '</span></div>' +
+      relicNote(army) +
+      '<p class="hint">Spoils: <b>+' + reward + ' gold</b>' + (p.capital ? ' · the civilization falls' : '') + '</p>' +
+      '<div class="prov-actions"><button class="btn wide" data-act="fight" data-id="' + id + '">March on ' + esc(p.name) + '</button></div></div>';
+  }
+
+  function viewMap() {
+    const camp = S.camp;
+    const C = CAW.campaign;
+    const my = CAW.CIVS[camp.civId];
+    const rivals = CAW.CIV_ORDER.length - 1;
+
+    return '<div class="page-head">' +
+        '<p class="kicker">' + my.name + ' · ' + my.king + '</p>' +
+        '<h2>The March of ' + my.name + '</h2>' +
+        '<p class="sub"><b>' + my.ability + '</b> — ' + my.abilityDesc + '</p>' +
+      '</div>' +
+      '<div class="map-stack">' +
+        '<section class="map-wrap">' +
+          '<div class="map-stats"><span>Provinces <b>' + C.ownedCount(camp) + '/' + CAW.WORLD.provinces.length + '</b></span>' +
+            '<span>Rival capitals <b>' + camp.defeated.length + '/' + rivals + '</b></span>' +
+            '<button class="mapbtn" data-act="codex">📜 Chronicle</button><button class="mapbtn" data-act="map-zoom">' + (S.mapFull ? '⌖ Frontier' : '🌍 Overview') + '</button></div>' +
+          mapSvg(camp) +
+          '<div class="prov-pop">' + provCard(camp) + '</div>' +
+          '<div class="map-legend">' +
+            '<span><i class="dot home"></i>Your realm</span>' +
+            '<span><i class="dot sighted"></i>Sighted (?)</span>' +
+            '<span><i class="dot next"></i>Scouted foe</span>' +
+            '<span><i class="dot fog"></i>Fog of war</span>' +
+          '</div>' +
+        '</section>' +
+        '<aside class="panel camp-panel">' +
+          reliefCard(camp) +
+          '<div class="camp-col">' +
+            '<div class="panel-head"><h3>War Camp</h3>' +
+              '<span class="purse"><span class="coin"></span>' + camp.gold + '</span></div>' +
+            '<p class="hint">' + camp.roster.length + '/' + CAW.LIMITS.maxPieces + ' pieces · host worth ' +
+              C.armyValue(camp) + ' gold</p>' +
+            '<div class="roster">' + camp.roster.map(rosterRow).join('') + '</div>' +
+          '</div>' +
+          '<div class="camp-col">' +
+            '<h4 class="shop-title">Recruit</h4>' +
+            '<div class="shop-grid">' + shopButtons(camp) + '</div>' +
+            armoryPanel(camp) +
+            supplySection(camp) +
+          '</div>' +
+        '</aside>' +
+      '</div>';
+  }
+
+  function supplySection(camp) {
+    const C = CAW.campaign;
+    const html = CAW.POTION_ORDER.map(function (id) {
+      const pot = CAW.POTIONS[id];
+      const have = camp.potions[id] || 0;
+      const can = camp.gold >= pot.cost && have < CAW.POTION_CAP.perType && C.potionCount(camp) < CAW.POTION_CAP.total;
+      return '<button class="supply-btn' + (can ? '' : ' disabled') + '" data-act="buy-potion" data-id="' + id + '"' + (can ? '' : ' disabled') + '>' +
+        '<span class="supply-name">' + pot.icon + ' ' + pot.name + ' <span class="supply-hp">(carry ' + have + '/' + CAW.POTION_CAP.perType + ')</span></span>' +
+        '<span class="supply-item">' + pot.cost + 'g · ' + esc(pot.desc) + '</span></button>';
+    }).join('');
+    return '<h4 class="shop-title">Apothecary</h4>' +
+      '<p class="hint">Potions are drunk in battle as a turn action: 2 per battle, one dose per piece, never while your King is in check. Unused potions return to camp.</p>' +
+      '<div class="supply-grid">' + html + '</div>';
+  }
+
+  /* ------------------------------------------------------------ chronicle */
+  function histBlock(id, full) {
+    const h = CAW.HISTORY[id];
+    if (!h) return '';
+    return '<div class="hist-block"><p class="hist-year">' + esc(h.year) + '</p><h3>' + esc(h.title) + '</h3>' +
+      '<p>' + esc(h.ctx) + '</p>' +
+      (full ? '<h5>What happened</h5><p>' + esc(h.hist) + '</p><h5>Legacy</h5><p>' + esc(h.legacy) + '</p>' : '') +
+      '</div>';
+  }
+
+  function showBriefing(id) {
+    const h = CAW.HISTORY[id];
+    if (!h) return;
+    modal('<div class="brief-modal">' + histBlock(id, false) +
+      '<div class="twist-card"><b>On the field — ' + esc(h.twist.name) + '</b><p>' + esc(h.twist.desc) + '</p></div>' +
+      '<p class="hint">Reality did not bind the outcome: it is yours to write.</p>' +
+      '<button class="btn wide" data-act="close">To the deployment</button></div>');
+  }
+
+  function showCodex() {
+    const camp = S.camp;
+    const list = CAW.WORLD.provinces.map(function (p) {
+      const h = CAW.HISTORY[p.id];
+      const open = camp.codex && camp.codex[p.id];
+      return '<button class="codex-row' + (open ? '' : ' locked') + '" data-act="codex-open" data-id="' + p.id + '"' + (open ? '' : ' disabled') + '>' +
+        '<span>' + (open ? esc(h.title) : '??? ' + esc(p.name)) + '</span><small>' + (open ? esc(h.year) : 'Fight here to unlock') + '</small></button>';
+    }).join('');
+    const n = Object.keys(camp.codex || {}).length;
+    modal('<div class="codex-modal"><h3>Chronicle of the Ancient World</h3><p class="hint">' + n + '/' + CAW.WORLD.provinces.length + ' episodes recorded.</p>' +
+      '<div class="codex-list">' + list + '</div><button class="btn wide" data-act="close">Close</button></div>');
+  }
+
+  /* ------------------------------------------------------------ deployment view */
+  function viewDeploy() {
+    const d = S.deploy;
+    if (!d) return '';
+    const enemy = CAW.CIVS[d.enemyCiv];
+    const rows = d.rows, cols = d.cols;
+    const zoneStart = Math.floor(rows / 2);
+    const placedCount = Object.keys(d.placements).length;
+
+    const grid = {};
+    Object.keys(d.placements).forEach(function (uid) {
+      var pos = d.placements[uid];
+      grid[pos.r + ',' + pos.c] = uid;
+    });
+
+    const rosterHtml = d.pieces.map(function (p) {
+      const placed = !!d.placements[p.uid];
+      const base = CAW.PIECES[p.type];
+      const sel = d.selected === p.uid ? ' selected' : '';
+      const pos = d.placements[p.uid];
+      return '<div class="deploy-row' + sel + '" data-act="deploy-piece" data-uid="' + p.uid + '" ' +
+        'style="--pc:' + (CAW.CIVS[S.camp.civId].color2) + '">' +
+        '<span class="deploy-glyph">' + ico(p.type, S.camp.civId) + '</span>' +
+        '<span class="deploy-name">' + CAW.pieceName(p.type, S.camp.civId) + '</span>' +
+        (placed ? '<span class="deploy-at">at ' + String.fromCharCode(97 + pos.c) + (rows - pos.r) + '</span>' : '<span class="deploy-at">—</span>') +
+        '</div>';
+    }).join('');
+
+    let squares = '';
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const blocked = d.obstacles.some(function (o) { return o.r === r && o.c === c; });
+        const uid = grid[r + ',' + c];
+        const inZone = r >= zoneStart;
+        const cls = ['deploy-sq', (r + c) % 2 ? 'dark' : 'light'];
+        if (blocked) cls.push('blocked');
+        if (inZone) cls.push('zone');
+        if (uid) cls.push('occupied');
+        if (d.selected === uid) cls.push('sel');
+        const tid = d.terrainMap && d.terrainMap[r] ? d.terrainMap[r][c] : 'plain';
+        const piece = uid ? d.pieces.find(function (p) { return p.uid === uid; }) : null;
+        squares += '<button class="' + cls.join(' ') + '" data-act="sq" data-r="' + r + '" data-c="' + c + '" ' +
+          (blocked ? 'disabled' : '') + '>' +
+          (tid !== 'plain' ? '<span class="terr t-' + tid + '"></span>' : '') +
+          (blocked ? '<span class="deploy-obstacle">╳</span>' : '') +
+          (uid ? '<span class="deploy-piece" style="--pc:' + CAW.CIVS[S.camp.civId].color2 + '">' + ico(piece.type, S.camp.civId) + '</span>' : '') +
+          '</button>';
+      }
+    }
+
+    const canEngage = placedCount === d.pieces.length && d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; });
+
+    return '<div class="page-head">' +
+      '<p class="kicker">Deployment</p>' +
+      '<h2>Draw up the host</h2>' +
+      '<p class="sub">Place your units in your half of the field. Terrain: <b>' + d.terrain + '</b> · Opponent: <b>' + esc(enemy.name) + '</b></p>' +
+    '</div>' +
+    '<div class="deploy-wrap">' +
+      '<aside class="deploy-panel">' +
+        '<h4>Your roster <span class="deploy-count">' + placedCount + '/' + d.pieces.length + '</span></h4>' +
+        '<div class="deploy-roster">' + rosterHtml + '</div>' +
+        '<div class="deploy-actions">' +
+          '<button class="btn" data-act="deploy-auto">Auto-deploy</button>' +
+          '<button class="btn ghost" data-act="to-map">Cancel</button>' +
+        '</div>' +
+        '<div class="deploy-hint">Tap a unit, then tap an empty square in your half to place it. Tap a placed unit to move it.</div>' +
+      '</aside>' +
+      '<section class="deploy-board-col">' +
+        '<div class="battle-head">' +
+          '<span>' + esc(d.provName === enemy.name ? enemy.name : d.provName + ' · ' + enemy.name) + '</span>' +
+          '<span class="turn-banner">Your deployment</span>' +
+          '<span>' + rows + '×' + cols + '</span>' +
+        '</div>' +
+        '<div class="board deploy-board" style="--rows:' + rows + ';--cols:' + cols + '">' + squares + '</div>' +
+        (canEngage
+          ? '<button class="btn wide" data-act="engage">Engage the enemy</button>'
+          : '<button class="btn wide" disabled>Place every unit to engage</button>') +
+      '</section>' +
+    '</div>';
+  }
+
+  /* ------------------------------------------------------------ battle */
+  function armyRows(list) {
+    return list.map(function (p) {
+      const st = CAW.rules.stats(p);
+      return '<div class="army-row' + (p.hp <= 0 ? ' dead' : '') + '">' +
+        '<span class="g">' + ico(p.type, p.civ, p.side) + '</span>' +
+        '<span class="n">' + CAW.pieceName(p.type, p.civ) + (p.level > 1 ? ' · L' + p.level : '') + '</span>' +
+        '<span class="hp">' + Math.max(0, p.hp) + '/' + st.maxHp + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function pips(hp, max) {
+    let out = '<span class="pips">';
+    for (let i = 0; i < Math.min(max, 9); i++) {
+      out += '<i class="' + (i < hp ? 'on' : '') + '"></i>';
+    }
+    return out + '</span>';
+  }
+
+  function boardHtml(b) {
+    const rows = b.rows || 8;
+    const cols = b.cols || 8;
+    const terrain = b.terrain || 'grass';
+    // who is in check, and by whom
+    const chk = { kings: {}, checkers: {} };
+    ['player', 'enemy'].forEach(function (side) {
+      if (!b.check || !b.check[side]) return;
+      const st = CAW.check.inCheck(b.board, side);
+      if (st.king) chk.kings[st.king.uid] = true;
+      st.attackers.forEach(function (a) { chk.checkers[a.uid] = true; });
+    });
+    const selP = S.selected;
+    const selCls = selP ? CAW.PIECES[selP.type].cls : null;
+    const selStep = selP ? !!CAW.PIECES[selP.type].step : false;
+    const selMov = selP ? CAW.rules.stats(selP).mov : 0;
+    let html = '<div class="board terrain-' + terrain + '" style="--rows:' + rows + ';--cols:' + cols + '">';
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p = b.board[r][c];
+        const cls = ['sq', (r + c) % 2 ? 'dark' : 'light'];
+        if (p && p.obstacle) cls.push('blocked');
+        if (S.selected && p === S.selected) cls.push('sel');
+        if (S.menu && S.menu.r === r && S.menu.c === c) cls.push('target');
+        if (p && !p.obstacle && chk.kings[p.uid]) cls.push('incheck');
+        if (p && !p.obstacle && chk.checkers[p.uid]) cls.push('checker');
+        const mv = S.moves.find(function (m) { return m.r === r && m.c === c; });
+        if (mv) cls.push(mv.capture ? 'cap' : 'mov');
+
+        html += '<button class="' + cls.join(' ') + '" data-act="sq" data-r="' + r + '" data-c="' + c + '"' + (p && p.obstacle ? ' disabled' : '') + '>';
+        const tid = CAW.terrain.at(b.board, r, c);
+        if (tid !== 'plain') html += '<span class="terr t-' + tid + '"></span>';
+        if (selCls && tid !== 'plain') {
+          // what this ground costs the selected piece to ENTER
+          let cost = CAW.terrain.cost(b.board, selCls, r, c);
+          if (selP.type === 'knight') cost = Math.max(2, cost);
+          const shut = cost === Infinity || (!selStep && cost > selMov);
+          html += '<span class="tcost' + (shut ? ' blocked' : '') + '" title="Cost to enter">' + (cost === Infinity ? '✕' : '×' + cost) + '</span>';
+        }
+        if (mv && !mv.capture) html += '<span class="mcost" title="MOV spent to get here">' + mv.cost + '</span>';
+        if (r === rows - 1) html += '<span class="coord file">' + FILES[c] + '</span>';
+        if (c === 0) html += '<span class="coord rank">' + (rows - r) + '</span>';
+        if (p && p.obstacle) {
+          html += '<span class="sq-obstacle">╳</span>';
+        } else if (p) {
+          const civ = CAW.CIVS[p.civ] || CAW.CIVS[b.playerCiv];
+          const st = CAW.rules.stats(p);
+          const color = p.side === 'player' ? civ.color2 : civ.color;
+          let arrive = '';
+          const la = b.lastAction;
+          if (la && la.moved && la.to && la.from && la.to.r === r && la.to.c === c && !(la.from.r === r && la.from.c === c)) {
+            const key = b.log.length + ':' + r + ':' + c;
+            if (S.arrivedKey !== key) {
+              S.arrivedKey = key;
+              arrive = ' arrive" data-ax="1" style="--dx:' + (la.from.c - c) * 100 + '%;--dy:' + (la.from.r - r) * 100 + '%;--pc:' + color;
+            }
+          }
+          html += '<span class="piece ' + p.side + ' ' + p.type + (arrive || '" style="--pc:' + color) + ';--bob:' + ((r * 3 + c * 5) % 7) * 0.31 + 's">' +
+            ico(p.type, p.civ, p.side) + '</span>';
+          html += pips(p.hp, st.maxHp);
+          if (p.level > 1) html += '<span class="lvl">' + p.level + '</span>';
+          if (p.buffAtk) html += '<span class="buff">+' + p.buffAtk + '</span>';
+          if (p.stunned > 0) html += '<span class="badge stun" title="Stunned">zz</span>';
+          else if (p.guard) html += '<span class="badge guard" title="Guarding">⛨</span>';
+          if (p.weak > 0) html += '<span class="badge weak" title="Shaken">▼</span>';
+          if (p.valor > 0) html += '<span class="badge valor" title="Valor: +2 ATK">🔥</span>';
+          if (p.ward > 0) html += '<span class="badge ward" title="Stoneskin: +2 DEF">◈</span>';
+        }
+        html += '</button>';
+      }
+    }
+
+    // Flecha indicativa del ataque enemigo (se muestra 1-2 segundos)
+    if (S.enemyAttack) {
+      var a = S.enemyAttack.from, c2 = S.enemyAttack.to;
+      var x1 = Math.round(((a.c + 0.5) / cols) * 1000) / 10;
+      var y1 = Math.round(((a.r + 0.5) / rows) * 1000) / 10;
+      var x2 = Math.round(((c2.c + 0.5) / cols) * 1000) / 10;
+      var y2 = Math.round(((c2.r + 0.5) / rows) * 1000) / 10;
+      html += '<svg class="attack-arrow" viewBox="0 0 100 100" preserveAspectRatio="none">' +
+        '<defs><marker id="enemy-arrowhead" markerWidth="8" markerHeight="6" refX="0" refY="3" orient="auto">' +
+        '<polygon fill="#f2d795" points="0 0, 8 3, 0 6" /></marker></defs>' +
+        '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" ' +
+        'stroke="#f2d795" stroke-width="2" stroke-linecap="round" marker-end="url(#enemy-arrowhead)" />' +
+        '<circle cx="' + x1 + '" cy="' + y1 + '" />' +
+        '<circle cx="' + x2 + '" cy="' + y2 + '" class="end" />' +
+        '</svg>';
+    }
+
+    return html + '</div>';
+  }
+
+  /* "Forest · cost 2 · +1 DEF" for the ground under a piece. */
+  function terrainNote(b, p) {
+    const t = CAW.terrain.info(b.board, p.r, p.c);
+    const bits = [t.name];
+    if (t.def) bits.push('+' + t.def + ' DEF');
+    if (t.atk) bits.push(t.atk + ' ATK');
+    return bits.join(' · ');
+  }
+
+  /* Legend of the grounds on this field; with a piece selected, shows what each costs it. */
+  function terrainLegend(b) {
+    const seen = {};
+    for (let r = 0; r < b.rows; r++) for (let c = 0; c < b.cols; c++) seen[CAW.terrain.at(b.board, r, c)] = true;
+    const cls = S.selected ? CAW.PIECES[S.selected.type].cls : null;
+    const items = CAW.TERRAIN_ORDER.filter(function (id) { return id !== 'plain' && seen[id]; }).map(function (id) {
+      const t = CAW.TERRAIN[id];
+      let tail = t.def ? '+' + t.def + ' DEF' : (t.atk ? t.atk + ' ATK' : '');
+      if (cls) {
+        const cost = t.costs[cls];
+        tail = (cost === Infinity ? 'blocked' : 'cost ' + cost) + (tail ? ' · ' + tail : '');
+      }
+      return '<span class="tl"><i class="terr t-' + id + '"></i>' + t.name + ' <small>' + tail + '</small></span>';
+    }).join('');
+    const key = cls ? '<span class="tl key"><i class="kb">×2</i> cost to enter · <i class="kb dot">3</i> MOV spent to reach</span>' : '';
+    return items ? '<div class="terr-legend">' + items + key + '</div>' : '';
+  }
+
+  /* ATK / DEF with every modifier that applies right now (ground, passives, guard, shaken). */
+  function effStats(b, p) {
+    const st = CAW.rules.stats(p);
+    const ab = CAW.abilities.statBonus(b, p);
+    const t = CAW.terrain.info(b.board, p.r, p.c);
+    const atk = [], def = [];
+    if (ab.atk) atk.push({ v: ab.atk, why: 'Passive' });
+    if (ab.def) def.push({ v: ab.def, why: 'Passive' });
+    if (t.atk) atk.push({ v: t.atk, why: t.name });
+    if (t.def) def.push({ v: t.def, why: t.name });
+    if (p.guard) def.push({ v: CAW.GUARD_BONUS, why: 'Guard' });
+    if (p.weak > 0) atk.push({ v: -CAW.WEAK_PENALTY, why: 'Shaken' });
+    if (p.valor > 0) atk.push({ v: CAW.VALOR_BONUS, why: 'Valor' });
+    if (p.ward > 0) def.push({ v: CAW.WARD_BONUS, why: 'Stoneskin' });
+    const sc = b.scenario;
+    if (sc && sc[p.side]) {
+      if (sc[p.side].atk && b.turnCount <= (sc[p.side].until || 99)) atk.push({ v: sc[p.side].atk, why: sc.name });
+      if (sc[p.side].def && b.turnCount <= (sc[p.side].until || 99)) def.push({ v: sc[p.side].def, why: sc.name });
+    }
+    const sum = function (l) { return l.reduce(function (n, m) { return n + m.v; }, 0); };
+    return { st: st, atk: st.atk + sum(atk), def: st.def + sum(def), atkMods: atk, defMods: def, terrain: t };
+  }
+
+  function modChip(label, total, mods) {
+    const net = mods.reduce(function (n, m) { return n + m.v; }, 0);
+    const why = mods.map(function (m) { return (m.v > 0 ? '+' : '') + m.v + ' ' + esc(m.why); }).join(' ');
+    return '<span class="stat mod' + (net > 0 ? ' up' : (net < 0 ? ' down' : '')) + '">' + label + ' ' + total +
+      (mods.length ? '<i>' + why + '</i>' : '') + '</span>';
+  }
+
+  /* One line on the ground under a piece and what every ground costs it to enter. */
+  function groundLine(b, p, e) {
+    const cls = CAW.PIECES[p.type].cls;
+    const t = e.terrain;
+    const here = t.def || t.atk
+      ? '<b>' + t.name + '</b> (' + [t.def ? (t.def > 0 ? '+' : '') + t.def + ' DEF' : '', t.atk ? t.atk + ' ATK' : ''].filter(Boolean).join(', ') + ')'
+      : '<b>' + t.name + '</b>';
+    const seen = {};
+    for (let r = 0; r < b.rows; r++) for (let c = 0; c < b.cols; c++) seen[CAW.terrain.at(b.board, r, c)] = true;
+    const costs = CAW.TERRAIN_ORDER.filter(function (id) { return id !== 'plain' && seen[id]; }).map(function (id) {
+      let cost = CAW.TERRAIN[id].costs[cls];
+      if (p.type === 'knight') cost = Math.max(2, cost);
+      return CAW.TERRAIN[id].name + ' ' + (cost === Infinity ? '<u>✕</u>' : '×' + cost);
+    }).join(' · ');
+    return '<span class="sel-terrain">Standing on ' + here + (costs ? ' &nbsp;|&nbsp; Cost to enter (' + CAW.MOVE_CLASSES[cls] + ', MOV ' + e.st.mov + '): ' + costs : '') + '</span>';
+  }
+
+  function pieceBar(b, p, enemy) {
+    const e = effStats(b, p);
+    const st = e.st;
+    const items = p.items.length
+      ? p.items.map(function (id) { return CAW.ITEMS[id] ? (CAW.ITEMS[id].kind === 'relic' ? '✦ ' : '') + CAW.ITEMS[id].name : id; }).join(', ')
+      : 'no gear';
+    const nextXp = p.level >= CAW.rules.MAX_LEVEL ? null : CAW.rules.LEVEL_XP[p.level];
+    return '<div class="sel-bar' + (enemy ? ' inspect' : '') + '">' +
+      '<span class="g">' + ico(p.type, p.civ, p.side) + '</span>' +
+      '<b>' + (enemy ? 'Enemy ' : '') + CAW.pieceName(p.type, p.civ) + (p.level > 1 ? ' · Lv ' + p.level : '') + '</b>' +
+      '<span class="stat">HP ' + p.hp + '/' + st.maxHp + '</span>' +
+      modChip('ATK', e.atk, e.atkMods) +
+      modChip('DEF', e.def, e.defMods) +
+      '<span class="stat">DMG ' + st.dmg + '</span>' +
+      '<span class="stat" title="Movement points: spent per square, by terrain">MOV ' + st.mov + '</span>' +
+      '<span class="stat">XP ' + p.xp + (nextXp == null ? ' · MAX' : '/' + nextXp) + '</span>' +
+      '<span class="spacer"></span>' +
+      '<span class="stat" style="opacity:.55">' + esc(items) + '</span>' +
+      (!enemy && CAW.abilities.canSteal(b, p)
+        ? '<button class="steal-toggle' + (S.steal ? ' on' : '') + '" data-act="steal">Steal</button>'
+        : '') +
+      (enemy ? (p.stunned > 0 ? '<span class="stat warn">Stunned</span>' : '') :
+        (p.stunned > 0
+          ? '<span class="stat warn">Stunned — cannot act</span>'
+          : (b.check && b.check[p.side])
+            ? '<span class="stat warn">' + (S.moves.length ? 'In check — answer the threat' : 'This piece cannot help the King') + '</span>'
+            : '<button class="guard-btn" data-act="guard" title="' + esc(CAW.ACTIONS.guard.desc) + '">⛨ Guard</button>')) +
+      (!enemy ? potionButtons(b, p) : '') +
+      groundLine(b, p, e) +
+    '</div>';
+  }
+
+  function potionButtons(b, p) {
+    if (p.side !== 'player' || b.turn !== 'player' || p.stunned > 0 || p.dosed) return '';
+    if (b.potionUse.player >= CAW.battle.POTION_LIMITS.perBattle) return '';
+    const max = CAW.rules.stats(p).maxHp;
+    return CAW.POTION_ORDER.filter(function (id) { return b.potions.player[id] > 0; }).map(function (id) {
+      const pot = CAW.POTIONS[id];
+      const useless = pot.heal && p.hp >= max;
+      return '<button class="potion-btn" data-act="potion" data-id="' + id + '"' + (useless ? ' disabled' : '') + ' title="' + esc(pot.desc) + '">' +
+        pot.icon + ' ' + pot.name + ' ×' + b.potions.player[id] + '</button>';
+    }).join('');
+  }
+
+  function selBar(b) {
+    if (S.selected) return pieceBar(b, S.selected, false);
+    const e = S.inspect;
+    if (e && e.hp > 0 && e.r != null && b.board[e.r][e.c] === e) return pieceBar(b, e, true);
+    return '<div class="sel-bar"><span class="stat">Tap one of your pieces to see its moves — or an enemy to inspect it.</span></div>';
+  }
+
+  function actionMenu(b) {
+    const m = S.menu;
+    const atk = b.pieces.find(function (q) { return q.uid === m.uid; });
+    const def = b.board[m.r][m.c];
+    if (!atk || !def) return '';
+    const ds = CAW.rules.stats(def);
+    const buttons = CAW.battle.availableActions(b, atk).filter(function (a) { return a.action.kind === 'attack'; }).map(function (a) {
+      const pv = CAW.rules.preview(b, atk, def, a.action.id);
+      const pct = Math.round(pv.pHit * 100);
+      const fx = [];
+      if (a.action.pillage) fx.push('steals if it hits');
+      if (pv.stun) fx.push('stuns');
+      if (pv.weaken) fx.push('shakes');
+      if (pv.counter > 1) fx.push('miss = -' + pv.counter + ' HP');
+      const dmgTxt = pv.dmg > 0 ? pv.dmg + ' dmg' : 'no wounds';
+      return '<button class="am-btn' + (a.ready ? '' : ' cooling') + '" data-act="do-action" data-action="' + a.action.id + '"' + (a.ready ? '' : ' disabled') + '>' +
+        '<span class="am-icon">' + a.action.icon + '</span>' +
+        '<span class="am-name">' + a.action.name + '</span>' +
+        '<span class="am-nums">' + (a.ready ? '<b>' + pct + '%</b> · ' + dmgTxt : 'ready in ' + a.cd + ' turn' + (a.cd === 1 ? '' : 's')) + '</span>' +
+        '<span class="am-desc">' + esc(a.action.desc) + (a.ready && fx.length ? ' <em>(' + fx.join(', ') + ')</em>' : '') + '</span>' +
+      '</button>';
+    }).join('');
+    return '<div class="action-menu">' +
+      '<div class="am-head"><span><b>' + CAW.pieceName(atk.type, atk.civ) + '</b> ▸ <b>' + CAW.pieceName(def.type, def.civ) + '</b>' +
+        ' <span class="stat">HP ' + def.hp + '/' + ds.maxHp + ' · DEF ' + (ds.def + CAW.abilities.statBonus(b, def).def + (def.guard ? CAW.GUARD_BONUS : 0)) + (def.guard ? ' (guarding)' : '') + '</span></span>' +
+        '<button class="mini" data-act="cancel-menu" title="Cancel">&#215;</button></div>' +
+      '<div class="am-grid">' + buttons + '</div></div>';
+  }
+
+  function scenarioBanner(b) {
+    const t = b.province && CAW.campaign.twist(b.province);
+    const h = b.province && CAW.HISTORY[b.province];
+    const lp = b.loot.player;
+    const bits = [];
+    if (h) bits.push('<span class="sc-name" title="' + esc(t.desc) + '">⚑ ' + esc(h.title) + ' · ' + esc(h.year) + '</span>');
+    if (t) bits.push('<span class="sc-twist">' + esc(t.name) + ': ' + esc(t.desc) + '</span>');
+    if (lp.gold || lp.relics.length) bits.push('<span class="sc-loot">Loot: ' + lp.gold + 'g' + (lp.relics.length ? ' +' + lp.relics.length + ' relic' : '') + '</span>');
+    bits.push('<span class="sc-pot">Potions ' + b.potionUse.player + '/' + CAW.battle.POTION_LIMITS.perBattle + '</span>');
+    return '<div class="scenario-banner">' + bits.join('') + '</div>';
+  }
+
+  function viewBattle() {
+    const b = S.battle;
+    const pc = CAW.CIVS[b.playerCiv];
+    const ec = CAW.CIVS[b.enemyCiv];
+    const sp = CAW.abilities.specialInfo(b, 'player');
+    const playerPieces = b.pieces.filter(function (p) { return p.side === 'player'; });
+    const enemyPieces = b.pieces.filter(function (p) { return p.side === 'enemy'; });
+
+    const ability = '<div class="ability-card">' +
+      '<h4>' + sp.name + '</h4>' +
+      '<p>' + sp.desc + '</p>' +
+      (sp.kind === 'active'
+        ? '<button class="btn small" data-act="special"' + (sp.available ? '' : ' disabled') + '>' +
+            (sp.used ? 'Spent' : (sp.available ? 'Invoke' : esc(sp.reason || 'Unavailable'))) +
+          '</button>'
+        : '<span class="chip">Passive</span>') +
+    '</div>';
+
+    const logItems = b.log.slice(-16).slice().reverse().map(function (l) {
+      return '<div class="log-line ' + l.kind + '">' + esc(l.text) + '</div>';
+    }).join('');
+
+    return '<div class="battle-wrap">' +
+      '<aside class="panel army-panel">' +
+        '<h4>Your host · ' + pc.name + '</h4>' +
+        '<div class="army-list">' + armyRows(playerPieces) + '</div>' +
+      '</aside>' +
+      '<section class="board-col">' +
+        '<div class="battle-head">' +
+          '<span>' + ec.name + '</span>' +
+          '<span class="turn-banner' + (b.turn === 'enemy' ? ' enemy' : '') + (b.check && b.check[b.turn] ? ' incheck' : '') + '">' +
+            (b.check && b.check[b.turn]
+              ? (b.turn === 'player' ? '♚ CHECK — save your King' : 'Enemy King in check')
+              : (b.turn === 'player' ? 'Your move' : 'Enemy moves')) + '</span>' +
+          '<span>Turn ' + b.turnCount + '</span>' +
+        '</div>' +
+        scenarioBanner(b) +
+        boardHtml(b) +
+        (S.menu ? actionMenu(b) : selBar(b) + terrainLegend(b)) +
+      '</section>' +
+      '<aside class="panel side-panel">' +
+        '<div>' +
+          '<h4>Enemy host · ' + ec.name + '</h4>' +
+          '<div class="army-list">' + armyRows(enemyPieces) + '</div>' +
+        '</div>' +
+        ability +
+        '<div>' +
+          '<h4>Chronicle</h4>' +
+          '<div class="log">' + logItems + '</div>' +
+        '</div>' +
+      '</aside>' +
+    '</div>';
+  }
+
+  /* ------------------------------------------------------------ duel modal */
+  function sideColor(p) {
+    const civ = CAW.CIVS[p.civ];
+    return p.side === 'player' ? civ.color2 : civ.color;
+  }
+
+  function showDuel(d, done) {
+    if (CAW.audio) CAW.audio.sfx(d.crit ? 'crit' : (d.hit ? 'hit' : 'miss'));
+    const a = d.attacker, def = d.defender;
+    const aS = CAW.rules.stats(a), dS = CAW.rules.stats(def);
+    const act = d.action || CAW.ACTIONS.strike;
+    const atkShown = d.aScore - d.aRoll - CAW.rules.DICE.initiative;
+    const defShown = d.dScore - d.dRoll;
+    const verdict = d.steal ? 'CHARMED' : (d.hit ? (d.crit ? 'CRITICAL HIT' : 'HIT') : (d.fumble ? 'FUMBLE' : 'REPELLED'));
+    const detail = d.steal
+      ? CAW.pieceName(def.type, def.civ) + ' joins your banner'
+      : (d.hit
+          ? (d.damage > 0 ? CAW.pieceName(def.type, def.civ) + ' takes ' + d.damage + ' damage' : 'No wound')
+            + (d.stun ? ' · stunned' : '') + (d.weaken ? ' · shaken' : '')
+          : CAW.pieceName(a.type, a.civ) + ' takes ' + d.counter + ' wound' + (d.counter === 1 ? '' : 's'));
+    const mods = [].concat(d.aMods ? d.aMods.notes : [], d.dMods ? d.dMods.notes : [], d.notes || []).join(' · ');
+
+    modalEl.innerHTML = '<div class="modal-backdrop"><div class="duel-card ' + (d.hit ? 'good' : 'bad') + '">' +
+      '<div class="duel-side">' +
+        '<div class="duel-glyph" style="color:' + sideColor(a) + '">' + ico(a.type, a.civ, a.side) + '</div>' +
+        '<div class="duel-name">' + CAW.pieceName(a.type, a.civ) + '</div>' +
+        '<div class="duel-stats">ATK ' + (atkShown >= 0 ? '+' : '') + atkShown + ' · DMG ' + aS.dmg + '</div>' +
+        '<div class="die roll" id="die-a" data-final="' + d.aRoll + '" data-faces="' + d.aFaces.join('+') + '">?</div>' +
+        '<div class="duel-score">' + d.aScore + '</div>' +
+      '</div>' +
+      '<div class="duel-mid">' +
+        '<div class="act-name">' + act.icon + ' ' + act.name + '</div>' +
+        '<div class="verdict">' + verdict + '</div>' +
+        '<div class="vs">versus</div>' +
+        '<div class="detail">' + detail + '</div>' +
+        (mods ? '<div class="detail" style="opacity:.6">' + esc(mods) + '</div>' : '') +
+      '</div>' +
+      '<div class="duel-side">' +
+        '<div class="duel-glyph" style="color:' + sideColor(def) + '">' + ico(def.type, def.civ, def.side) + '</div>' +
+        '<div class="duel-name">' + CAW.pieceName(def.type, def.civ) + '</div>' +
+        '<div class="duel-stats">DEF ' + defShown + ' · HP ' + Math.max(0, def.hp) + '/' + dS.maxHp + '</div>' +
+        '<div class="die roll" id="die-d" data-final="' + d.dRoll + '" data-faces="' + d.dFaces.join('+') + '">?</div>' +
+        '<div class="duel-score">' + d.dScore + '</div>' +
+      '</div>' +
+    '</div></div>';
+
+    let closed = false;
+    const finish = function () {
+      if (closed) return;
+      closed = true;
+      closeModal();
+      if (done) done();
+    };
+    const backdrop = modalEl.querySelector('.modal-backdrop');
+    if (backdrop) backdrop.addEventListener('click', finish);
+    setTimeout(finish, 1900);
+
+    // Animate the dice roll before settling on the real value.
+    (function () {
+      [document.getElementById('die-a'), document.getElementById('die-d')].forEach(function (el) {
+        if (!el) return;
+        var finalV = +el.getAttribute('data-final');
+        var ticks = 0;
+        var timer = setInterval(function () {
+          ticks++;
+          el.textContent = 2 + Math.floor(Math.random() * 11);
+          if (ticks >= 10) {
+            clearInterval(timer);
+            el.innerHTML = finalV + '<small>' + el.getAttribute('data-faces') + '</small>';
+            el.classList.add('rolled');
+          }
+        }, 60);
+      });
+    })();
+  }
+
+  /* ------------------------------------------------------------ victory loot */
+  function showVictoryLoot(res, before, onClose) {
+    const camp = S.camp;
+    const afterMap = {};
+    camp.roster.forEach(function (r) { afterMap[r.uid] = r; });
+
+    // Level ups and XP gained
+    const levelUps = [];
+    let totalXp = 0;
+    before.forEach(function (b) {
+      const a = afterMap[b.uid];
+      if (!a) return;
+      const xpGained = a.xp - b.xp;
+      totalXp += xpGained;
+      if (a.level > b.level) {
+        levelUps.push({ name: CAW.pieceName(a.type, a.civ), level: a.level, type: a.type });
+      }
+    });
+
+    const rosterHtml = camp.roster.map(function (r) {
+      const base = CAW.PIECES[r.type];
+      const st = CAW.rules.stats(r);
+      const beforeR = before.find(function (b) { return b.uid === r.uid; });
+      const xpGained = beforeR ? r.xp - beforeR.xp : 0;
+      const leveled = beforeR && r.level > beforeR.level;
+      return '<div class="loot-piece">' +
+        '<span class="loot-glyph">' + ico(r.type, camp.civId) + '</span>' +
+        '<span class="loot-name">' + CAW.pieceName(r.type, camp.civId) + (leveled ? ' <span class="loot-levelup">Lv ' + r.level + '!</span>' : '') + '</span>' +
+        '<span class="loot-xp">+' + xpGained + ' XP</span>' +
+        '</div>';
+    }).join('');
+
+    const plunder = res.plunder || [];
+    const itemsHtml = plunder.length
+      ? plunder.map(function (x) {
+          const it = CAW.ITEMS[x.id];
+          return '<span class="loot-item relic">✦ ' + esc(it.name) + ' <small>(' + esc(it.desc) + ') — taken from their ' + CAW.PIECES[x.type].name + '</small></span>';
+        }).join('')
+      : '<span class="loot-item">The enemy carried no relics.</span>';
+    const lostHtml = (res.lostRelics || []).length
+      ? '<h4>Lost with the fallen</h4><div class="loot-items">' + res.lostRelics.map(function (x) {
+          return '<span class="loot-item lost">' + esc(CAW.ITEMS[x.id].name) + ' <small>— fell with your ' + CAW.PIECES[x.type].name + '</small></span>';
+        }).join('') + '</div>'
+      : '';
+
+    modal('<div class="loot-modal">' +
+      '<div class="loot-hero"><h2>Victory — Spoils of War</h2></div>' +
+      '<div class="loot-grid">' +
+        '<div class="loot-stat"><b>+' + res.reward + '</b><span>Gold</span></div>' +
+        '<div class="loot-stat"><b>+' + totalXp + '</b><span>XP total</span></div>' +
+        '<div class="loot-stat"><b>' + levelUps.length + '</b><span>Level ups</span></div>' +
+      '</div>' +
+      '<h4>Your host</h4>' +
+      '<div class="loot-roster">' + rosterHtml + '</div>' +
+      ((res.stolenGold || res.stashRelics.length || res.robbedGold)
+        ? '<h4>Raids</h4><div class="loot-items"><span class="loot-item">Gold snatched: <b>' + res.stolenGold + '</b>' + (res.robbedGold ? ' · stolen from you: ' + res.robbedGold : '') +
+          (res.stashRelics.length ? ' · relics carried home: ' + res.stashRelics.length : '') + '</span></div>' : '') +
+      '<h4>Relics plundered</h4>' +
+      '<div class="loot-items">' + itemsHtml + '</div>' + lostHtml +
+      (plunder.length ? '<p class="hint">Equip them at the quartermaster (✦) in your war camp.</p>' : '') +
+      '<button class="btn wide" data-act="loot-continue">Continue</button>' +
+    '</div>');
+    S.lootOnClose = onClose;
+  }
+
+  /* ------------------------------------------------------------ result modal */
+  function showResult(res) {
+    if (res.won && res.campaignComplete) {
+      modal('<div class="result-hero"><div class="sigil">' + CAW.PIECES.king.glyph + '</div>' +
+        '<h3>Master of the World</h3>' +
+        '<p class="sub">Every host has bent the knee. Your name will outlive stone.</p></div>' +
+        '<div class="result-grid">' +
+          '<div class="result-stat"><b>' + (S.camp ? S.camp.battles : 0) + '</b><span>Battles</span></div>' +
+          '<div class="result-stat"><b>' + (S.camp ? S.camp.gold : 0) + '</b><span>Gold</span></div>' +
+        '</div>' +
+        '<button class="btn wide" data-act="to-title">Begin a new tale</button>');
+      return;
+    }
+    if (res.won) {
+      const civ = CAW.CIVS[res.enemyCiv];
+      const mate = res.endReason === 'checkmate';
+      const line = (mate ? 'Checkmate! ' : '') + (res.civDefeated
+        ? civ.name + ' has lost its capital. ' + civ.king + ' yields — the remaining ' + civ.name + ' lands are leaderless.'
+        : esc(res.provName) + ' is yours. New roads open through the fog.');
+      modal(histBlock(res.provId, true).replace('<div class="hist-block">', '<div class="hist-block epilogue"><p class="hist-label">Epilogue — what history says</p>') +
+        '<div class="result-hero"><div class="sigil" style="color:' + civ.color + '">⚔</div>' +
+        '<h3>' + (res.civDefeated ? civ.name + ' falls' : esc(res.provName) + ' conquered') + '</h3>' +
+        '<p class="sub">' + line + '</p></div>' +
+        '<div class="result-grid">' +
+          '<div class="result-stat"><b>+' + res.reward + '</b><span>Gold</span></div>' +
+          '<div class="result-stat"><b>' + res.survivors + '</b><span>Survivors</span></div>' +
+          '<div class="result-stat"><b>' + CAW.campaign.ownedCount(S.camp) + '/' + CAW.WORLD.provinces.length + '</b><span>Provinces</span></div>' +
+        '</div>' +
+        '<button class="btn wide" data-act="to-map">Return to camp</button>');
+      return;
+    }
+    modal('<div class="result-hero"><div class="sigil" style="color:#b3392c">☠</div>' +
+      '<h3>' + (res.draw ? 'Deadlock' : (res.endReason === 'checkmate' ? 'Checkmated' : 'Defeat')) + '</h3>' +
+      '<p class="sub">' + (res.draw ? 'Neither host can break the other. The war grinds on.' : (res.endReason === 'checkmate' ? 'Your King had no escape. What remains of your host limps home.' : 'The field is lost. What remains of your host limps home.')) + '</p>' +
+        (res.relief ? '<p class="relief-note">Your homeland will send <b>' + res.relief.amount + ' gold</b> in about <b>' +
+          (Math.floor(res.relief.waitMin / 60) + 'h ' + String(res.relief.waitMin % 60).padStart(2, '0') + 'm') +
+          '</b> of real time. Come back then.</p>' : '') + '</div>' +
+      '<div class="result-grid"><div class="result-stat"><b>' + res.survivors + '</b><span>Survivors</span></div></div>' +
+      '<p class="sub">Survivors keep their experience. Replace the fallen and march again.</p>' +
+      '<button class="btn wide" data-act="to-map">Return to camp</button>');
+  }
+
+  /* ------------------------------------------------------------ flow */
+  /* ------------------------------------------------------------ civilization lore */
+  function showCivLore(civId) {
+    const c = CAW.CIVS[civId];
+    if (!c) return;
+    modal('<div class="lore-modal">' +
+      '<div class="lore-portrait" role="img" aria-label="' + esc(c.king) + '">' + CAW.portrait(civId) + '</div>' +
+      '<div class="lore-content">' +
+        '<h2>' + c.name + '</h2>' +
+        '<p class="lore-epithet">' + c.epithet + '</p>' +
+        '<p class="lore-leader"><b>' + c.king + '</b> · ' + c.kingTitle + '</p>' +
+        '<p class="lore-text">' + esc(c.lore) + '</p>' +
+        '<p class="lore-motto">“' + c.motto + '”</p>' +
+      '</div>' +
+      '<button class="btn wide" data-act="accept-lore">Lead '+ c.name + '</button>' +
+    '</div>');
+  }
+
+  /* ------------------------------------------------------------ deployment */
+  function startDeploy(id) {
+    id = id || S.selProv;
+    if (!id || !CAW.campaign.canAttack(S.camp, id)) { toast('Choose a bordering province first.'); return; }
+    if (!S.camp.roster.some(function (r) { return r.type === 'king'; })) {
+      toast('Recruit a King before you march.');
+      return;
+    }
+    const cfg = CAW.campaign.battleConfig(S.camp, id);
+    S.deploy = {
+      provId: id,
+      provName: cfg.prov.name,
+      enemyCiv: cfg.enemyCiv,
+      rows: cfg.rows,
+      cols: cfg.cols,
+      obstacles: cfg.obstacles,
+      terrain: cfg.terrain,
+      terrainMap: CAW.campaign.terrainFor(S.camp, id),
+      enemyName: CAW.CIVS[cfg.enemyCiv].name,
+      pieces: S.camp.roster.map(function (r) { return { uid: r.uid, type: r.type }; }),
+      placements: {},
+      selected: null
+    };
+    S.view = 'deploy';
+    render();
+    showBriefing(id);
+  }
+
+  function autoDeploy() {
+    const d = S.deploy;
+    if (!d) return;
+    const rows = d.rows, cols = d.cols;
+    const mid = Math.floor(cols / 2);
+    const order = [];
+    for (let offset = 0; offset < cols; offset++) {
+      const left = mid - offset, right = mid + offset;
+      if (left >= 0 && order.indexOf(left) === -1) order.push(left);
+      if (right < cols && right !== left && order.indexOf(right) === -1) order.push(right);
+    }
+    const obstacleSet = {};
+    d.obstacles.forEach(function (o) { obstacleSet[o.r + ',' + o.c] = true; });
+    const back = rows - 1, front = rows - 2;
+    const zoneStart = Math.floor(rows / 2);
+    const candidates = [];
+    for (let r = back; r >= zoneStart; r--) {
+      for (let i = 0; i < cols; i++) {
+        const c = order[i];
+        if (!obstacleSet[r + ',' + c]) candidates.push({ r: r, c: c });
+      }
+    }
+    d.placements = {};
+    let ci = 0;
+    d.pieces.forEach(function (p) {
+      while (ci < candidates.length && d.placements[p.uid]) ci++;
+      if (ci < candidates.length) {
+        d.placements[p.uid] = candidates[ci];
+        ci++;
+      }
+    });
+    d.selected = null;
+    render();
+  }
+
+  function confirmDeploy() {
+    const d = S.deploy;
+    if (!d) return;
+    const placedUuids = Object.keys(d.placements);
+    if (placedUuids.length !== d.pieces.length) { toast('Place every unit before engaging.'); return; }
+    if (!d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; })) { toast('Your King must be deployed.'); return; }
+
+    const camp = S.camp;
+    const playerDeploy = placedUuids.map(function (uid) {
+      var pos = d.placements[uid];
+      return { uid: uid, r: pos.r, c: pos.c };
+    });
+    const b = CAW.campaign.startBattle(camp, d.provId, playerDeploy);
+    if (!b) { toast('That province can no longer be attacked.'); S.deploy = null; S.view = 'map'; render(); return; }
+    S.battle = b;
+    S.deploy = null;
+    S.view = 'battle';
+    S.selected = null;
+    S.moves = [];
+    S.menu = null;
+    S.steal = false;
+    S.busy = false;
+    S.resultShown = false;
+    render();
+  }
+
+  function handleDeploySquare(r, c) {
+    const d = S.deploy;
+    if (!d) return;
+    const rows = d.rows, cols = d.cols;
+    const zoneStart = Math.floor(rows / 2);
+    if (r < zoneStart || r >= rows || c < 0 || c >= cols) return;
+    if (d.obstacles.some(function (o) { return o.r === r && o.c === c; })) return;
+
+    const occupiedUid = Object.keys(d.placements).find(function (uid) {
+      var pos = d.placements[uid];
+      return pos.r === r && pos.c === c;
+    });
+
+    if (d.selected) {
+      const pos = d.placements[d.selected];
+      if (pos && pos.r === r && pos.c === c) { d.selected = null; render(); return; }
+      if (occupiedUid) { d.selected = occupiedUid; render(); return; }
+      d.placements[d.selected] = { r: r, c: c };
+      d.selected = null;
+      render();
+      return;
+    }
+
+    if (occupiedUid) { d.selected = occupiedUid; render(); return; }
+
+    const selUid = d.selected;
+    const selPiece = d.pieces.find(function (p) { return p.uid === selUid; });
+    if (selPiece && !d.placements[selUid]) {
+      d.placements[selUid] = { r: r, c: c };
+      d.selected = null;
+      render();
+      return;
+    }
+  }
+
+  function selectDeployPiece(uid) {
+    const d = S.deploy;
+    if (!d) return;
+    d.selected = uid;
+    render();
+  }
+
+  function handleSquare(r, c) {
+    const b = S.battle;
+    if (!b || b.status !== 'active' || S.busy) return;
+    if (b.turn !== 'player') return;
+    if (S.menu) S.menu = null;
+
+    const piece = b.board[r][c];
+
+    if (S.selected) {
+      const mv = S.moves.find(function (m) { return m.r === r && m.c === c; });
+      if (mv && mv.capture) {
+        // Attacks open the command menu: choose how to fight.
+        S.menu = { uid: S.selected.uid, r: r, c: c };
+        render();
+        return;
+      }
+      if (mv) { doPlayerMove(S.selected, r, c, 'strike'); return; }
+      if (piece && piece.side === 'player' && piece === S.selected) {
+        S.selected = null; S.moves = []; S.steal = false; render(); return;
+      }
+    }
+
+    if (piece && piece.side === 'player' && piece.hp > 0) {
+      S.inspect = null;
+      S.selected = piece;
+      S.moves = CAW.check.legalMoves(b, piece);
+      if (!S.moves.length && b.check && b.check[piece.side]) toast('That piece cannot answer the check.');
+      S.steal = false;
+      render();
+      return;
+    }
+
+    // Tapping an enemy piece (not attackable) inspects it: its stats, with the ground under it.
+    if (piece && !piece.obstacle && piece.side === 'enemy' && piece.hp > 0) {
+      S.inspect = piece;
+      S.selected = null; S.moves = []; S.steal = false;
+      render();
+      return;
+    }
+    S.inspect = null;
+    S.selected = null;
+    S.moves = [];
+    S.steal = false;
+    render();
+  }
+
+  function doPlayerMove(piece, r, c, action) {
+    const b = S.battle;
+    S.busy = true;
+    S.menu = null;
+    S.inspect = null;
+    const res = CAW.battle.tryMove(b, piece, r, c, { steal: S.steal, action: action || 'strike', promoteTo: 'ask' });
+    S.selected = null;
+    S.moves = [];
+    S.steal = false;
+    render();
+
+    if (!res.ok) {
+      toast(res.error || 'Illegal move.');
+      S.busy = false;
+      render();
+      return;
+    }
+
+    if (CAW.audio) { if (res.pillaged) CAW.audio.sfx('steal'); else if (!res.duel) CAW.audio.sfx('move'); }
+    const next = res.promotionPending ? askPromotion : afterPlayerAction;
+    if (res.duel) {
+      showDuel(res.duel, next);
+    } else {
+      setTimeout(next, 220);
+    }
+  }
+
+  /* A Pawn reached the far rank: the player chooses its new rank (chess). */
+  function askPromotion() {
+    const b = S.battle;
+    const pawn = b && b.pendingPromotion;
+    if (!pawn) { afterPlayerAction(); return; }
+    S.busy = true;
+    render();
+    const opts = CAW.battle.PROMOTIONS.map(function (t) {
+      const st = CAW.rules.stats({ type: t, level: pawn.level, items: pawn.items });
+      return '<button class="promo-opt" data-act="promote" data-type="' + t + '">' +
+        '<span class="pg">' + ico(t, pawn.civ, 'player') + '</span>' +
+        '<b>' + CAW.pieceName(t, S.battle.playerCiv) + '</b>' +
+        '<small>HP ' + st.maxHp + ' · ATK ' + st.atk + ' · DEF ' + st.def + ' · MOV ' + st.mov + '</small></button>';
+    }).join('');
+    modalEl.innerHTML = '<div class="modal-backdrop"><div class="modal promo-modal">' +
+      '<h3>Promotion</h3><p class="hint">Your Pawn reached the far rank. What does it become?</p>' +
+      '<div class="promo-grid">' + opts + '</div></div></div>';
+  }
+
+  function doGuard() {
+    const b = S.battle;
+    if (!b || !S.selected || S.busy || b.turn !== 'player') return;
+    S.busy = true;
+    const res = CAW.battle.tryGuard(b, S.selected);
+    S.selected = null; S.moves = []; S.menu = null; S.steal = false;
+    if (!res.ok) { toast(res.error); S.busy = false; render(); return; }
+    render();
+    setTimeout(afterPlayerAction, 320);
+  }
+
+  function doPotion(id) {
+    const b = S.battle;
+    if (!b || !S.selected || S.busy || b.turn !== 'player') return;
+    const res = CAW.battle.tryPotion(b, S.selected, id);
+    if (!res.ok) { toast(res.error); return; }
+    if (CAW.audio) CAW.audio.sfx('potion');
+    S.selected = null; S.moves = []; S.menu = null; S.steal = false; S.busy = true;
+    render();
+    setTimeout(afterPlayerAction, 320);
+  }
+
+  function afterPlayerAction() {
+    maybeAi();
+  }
+
+  function maybeAi() {
+    const b = S.battle;
+    if (!b) return;
+    if (b.status !== 'active') { finishBattle(); return; }
+    if (CAW.audio && b.check && b.check[b.turn] && S.checkSfx !== b.log.length) { S.checkSfx = b.log.length; CAW.audio.sfx('check'); }
+    if (b.turn === 'enemy') {
+      S.busy = true;
+      render();
+      setTimeout(aiTurn, 520);
+    } else {
+      S.busy = false;
+      render();
+    }
+  }
+
+  function aiTurn() {
+    const b = S.battle;
+    if (!b || b.status !== 'active' || b.turn !== 'enemy') { maybeAi(); return; }
+    const res = CAW.ai.takeTurn(b);
+    if (CAW.audio && res && res.ok && !res.duel) CAW.audio.sfx(res.potion ? 'potion' : 'move');
+    if (CAW.audio && res && res.pillaged) CAW.audio.sfx('steal');
+    // Si la IA no pudo mover (sin actos o movimiento ilegal), pasar el turno.
+    if (!res || !res.ok) {
+      if (b.status === 'active') CAW.battle.endTurn(b);
+      S.enemyAttack = null;
+      render();
+      setTimeout(maybeAi, 300);
+      return;
+    }
+    // Marcar el ataque enemigo para dibujar la flecha indicativa
+    if (res.duel && res.from != null && res.to != null) {
+      S.enemyAttack = { from: res.from, to: res.to };
+    } else {
+      S.enemyAttack = null;
+    }
+    render();
+    if (res.duel) {
+      // Pequeña pausa para que el jugador vea la flecha antes del duelo
+      setTimeout(function () {
+        showDuel(res.duel, function () {
+          S.enemyAttack = null;
+          maybeAi();
+        });
+      }, 800);
+    } else {
+      setTimeout(maybeAi, 380);
+    }
+  }
+
+  function finishBattle() {
+    if (!S.battle || S.resultShown) return;
+    S.resultShown = true;
+    const before = S.camp ? S.camp.roster.map(function (r) {
+      return { uid: r.uid, level: r.level, xp: r.xp };
+    }) : [];
+    const res = CAW.campaign.resolve(S.camp, S.battle);
+    if (CAW.audio) CAW.audio.setMood(res.won ? 'victory' : 'defeat', audioCiv());
+    if (res.won && res.campaignComplete) {
+      try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ }
+    } else {
+      save();
+    }
+    if (res.won) {
+      showVictoryLoot(res, before, function () { showResult(res); });
+    } else {
+      showResult(res);
+    }
+  }
+
+  /* ------------------------------------------------------------ actions */
+  function openRelic(uid) {
+    const camp = S.camp;
+    const r = camp.roster.find(function (x) { return x.uid === uid; });
+    if (!r) return;
+    const base = CAW.PIECES[r.type];
+    const C = CAW.campaign;
+    const hasGear = C.itemsOfKind(r, 'gear').length >= CAW.LIMITS.maxGear;
+    const carried = C.itemsOfKind(r, 'relic');
+
+    const relics = camp.armory.length
+      ? camp.armory.map(function (id) {
+          const it = CAW.ITEMS[id];
+          return '<button class="relic-opt relic" data-act="equip-relic" data-uid="' + uid + '" data-item="' + id + '">' +
+            '<b>✦ ' + it.name + '</b><span>' + it.desc + '</span><i>Equip</i></button>';
+        }).join('')
+      : '<p class="hint">Your armory is empty. Relics are never sold — they are taken from enemies who carry them. Scout a province to see what its defenders hold.</p>';
+
+    const gear = CAW.GEAR_ORDER.map(function (id) {
+      const it = CAW.ITEMS[id];
+      const fits = !it.only || it.only.indexOf(r.type) >= 0;
+      const can = camp.gold >= it.cost && !hasGear && fits;
+      return '<button class="relic-opt" data-act="buy-item" data-uid="' + uid + '" data-item="' + id + '"' + (can ? '' : ' disabled') + '>' +
+        '<b>' + it.name + '</b><span>' + (fits ? it.desc : 'does not suit a ' + base.name) + '</span><i>' + it.cost + 'g</i></button>';
+    }).join('');
+
+    modal('<h3>Quartermaster</h3>' +
+      '<p class="hint">' + base.name + ' · Lv ' + r.level + ' — carries ' + itemChips(r.items) + '</p>' +
+      (carried.length ? '<button class="btn ghost small" data-act="unequip-relic" data-uid="' + uid + '">Stow relic in armory</button>' : '') +
+      '<h4 class="shop-title">Relics from your armory <small>(free — spoils of war)</small></h4>' +
+      '<div class="relic-grid">' + relics + '</div>' +
+      '<h4 class="shop-title">Plain gear <small>(' + (hasGear ? 'already carrying gear' : 'one per piece') + ')</small></h4>' +
+      '<div class="relic-grid">' + gear + '</div>' +
+      '<button class="btn ghost wide" data-act="close">Close</button>');
+  }
+
+  function showHelp() {
+    modal('<h3>How the war is fought</h3>' +
+      '<p><b>It is chess — until steel meets steel.</b> Pieces keep their chess geometry (no castling, no en passant). A Pawn that reaches the far rank is promoted: you choose its new rank.</p>' +
+      '<p><b>Movement points (MOV).</b> Each piece has MOV: every square costs points by terrain, so a Queen no longer crosses the board in one go. <b>Forest, hills, mountains and marsh</b> cost more (cavalry and heavy foot hate them) and some are impassable. Slow ground also protects: forest and hills give +1 DEF, mountains +2. Select a piece to see each square\'s cost and the ground\'s effect. Levels 3 and 8 add MOV; Light Boots add +1.</p>' +
+      '<p><b>Check and checkmate.</b> If an enemy piece could strike your King next turn, you are in <b>check</b>: you must move the King, block the line, or strike down the attacker with a blow that can kill it. A piece may never leave your King exposed (pins). No legal answer is <b>checkmate</b> — you lose at once. The same goes for the enemy.</p>' +
+      '<p><b>Choose how to fight.</b> Select a piece, then tap an enemy: a command menu offers every attack it knows, with exact hit chance and damage. Powerful moves go on cooldown. <b>Guard</b> spends your turn for +3 DEF (not while in check).</p>' +
+      '<p><b>Less luck, more skill.</b> Both sides roll <b>2d6</b> (a bell curve). The attacker adds ATK + 2, the defender adds DEF (plus ground); higher wins, ties go to the defender. Double six is a critical (double damage); double one always fails. Damage is fixed — only the hit is rolled.</p>' +
+      '<p><b>Wounds and statuses.</b> A hit deals DMG in wounds. A miss costs the attacker wounds. <b>Stunned</b> pieces lose a turn; <b>shaken</b> pieces fight at -2 ATK.</p>' +
+      '<p><b>The world is fogged.</b> Provinces beside your realm are <i>sighted</i> — you see the land, not the foe. Pay scouts to learn who holds it, or march blind. Take a rival\'s capital to topple it; take them all to rule the world.</p>' +
+      '<p><b>Gear and relics.</b> Gold buys only plain gear (+1 to one stat, one per piece). <b>Relics</b> are powerful and never sold: enemy leaders carry them, and you take them when you win — but a relic dies with its bearer.</p>' +
+      '<p><b>Experience.</b> Felling a piece grants its worth in XP. At 4, 10 and 18 XP a piece reaches levels 2, 3 and 4.</p>' +
+      '<p><b>Victory.</b> Checkmate the enemy King, slay him, or leave the enemy with no pieces.</p>' +
+      '<button class="btn wide" data-act="close">Understood</button>');
+  }
+
+  function onClick(ev) {
+    const t = ev.target.closest ? ev.target.closest('[data-act]') : null;
+    if (!t) return;
+    const act = t.getAttribute('data-act');
+    if (act === 'sound') { CAW.audio.unlock(); CAW.audio.toggle(); updateSoundBtn(); return; }
+    if (CAW.audio && act !== 'sq' && act !== 'do-action') CAW.audio.sfx('click');
+
+    if (act === 'sq') {
+      if (S.view === 'deploy') { handleDeploySquare(+t.getAttribute('data-r'), +t.getAttribute('data-c')); return; }
+      handleSquare(+t.getAttribute('data-r'), +t.getAttribute('data-c'));
+      return;
+    }
+    if (act === 'new') { S.view = 'civs'; render(); return; }
+    if (act === 'pick') { S.pick = t.getAttribute('data-civ'); render(); return; }
+    if (act === 'to-title') {
+      S.camp = null; S.battle = null; S.view = 'title'; closeModal(); render(); return;
+    }
+    if (act === 'march') {
+      showCivLore(S.pick);
+      return;
+    }
+    if (act === 'accept-lore') {
+      S.camp = CAW.campaign.create(S.pick);
+      S.view = 'map';
+      save();
+      closeModal();
+      render();
+      return;
+    }
+    if (act === 'continue') {
+      const c = loadSave();
+      if (!c) { toast('No saved campaign found.'); return; }
+      S.camp = c;
+      S.view = 'map';
+      render();
+      return;
+    }
+    if (act === 'help') { showHelp(); return; }
+    if (act === 'close') { closeModal(); return; }
+    if (act === 'loot-continue') {
+      closeModal();
+      var cb = S.lootOnClose;
+      S.lootOnClose = null;
+      if (cb) cb();
+      return;
+    }
+
+    if (act === 'hire') {
+      const r = CAW.campaign.hire(S.camp, t.getAttribute('data-type'));
+      if (!r.ok) toast(r.error);
+      else { save(); render(); }
+      return;
+    }
+    if (act === 'relic') { openRelic(t.getAttribute('data-uid')); return; }
+    if (act === 'buy-item') {
+      const r = CAW.campaign.buyItem(S.camp, t.getAttribute('data-uid'), t.getAttribute('data-item'));
+      if (!r.ok) { toast(r.error); return; }
+      closeModal(); save(); render(); toast('Gear bought and equipped.');
+      return;
+    }
+    if (act === 'equip-relic') {
+      const r = CAW.campaign.equipRelic(S.camp, t.getAttribute('data-uid'), t.getAttribute('data-item'));
+      if (!r.ok) { toast(r.error); return; }
+      closeModal(); save(); render(); toast(r.swapped ? 'Relics swapped.' : 'Relic equipped.');
+      return;
+    }
+    if (act === 'unequip-relic') {
+      const r = CAW.campaign.unequipRelic(S.camp, t.getAttribute('data-uid'));
+      if (!r.ok) { toast(r.error); return; }
+      closeModal(); save(); render();
+      return;
+    }
+    if (act === 'dismiss') {
+      const uid = t.getAttribute('data-uid');
+      const row = S.camp.roster.find(function (x) { return x.uid === uid; });
+      if (row && !window.confirm('Dismiss this ' + CAW.PIECES[row.type].name + '?')) return;
+      const r = CAW.campaign.dismiss(S.camp, uid);
+      if (!r.ok) toast(r.error); else { save(); render(); }
+      return;
+    }
+    if (act === 'collect-relief') {
+      const r = CAW.campaign.collectRelief(S.camp);
+      if (!r.ok) { toast(r.error); return; }
+      S.reliefSeen = false;
+      save(); render(); toast('+' + r.amount + ' gold from home.');
+      return;
+    }
+    if (act === 'promote') {
+      const r = CAW.battle.choosePromotion(S.battle, t.getAttribute('data-type'));
+      if (r.ok) { closeModal(); render(); afterPlayerAction(); }
+      return;
+    }
+    if (act === 'map-zoom') { S.mapFull = !S.mapFull; render(); return; }
+    if (act === 'prov') { S.selProv = t.getAttribute('data-id'); render(); return; }
+    if (act === 'scout') {
+      const r = CAW.campaign.scout(S.camp, t.getAttribute('data-id'));
+      if (!r.ok) { toast(r.error); return; }
+      save(); render(); toast('Scouts return with word of the enemy.');
+      return;
+    }
+    if (act === 'fight') { startDeploy(t.getAttribute('data-id')); return; }
+    if (act === 'do-action') {
+      if (!S.menu || !S.selected) return;
+      doPlayerMove(S.selected, S.menu.r, S.menu.c, t.getAttribute('data-action'));
+      return;
+    }
+    if (act === 'cancel-menu') { S.menu = null; render(); return; }
+    if (act === 'guard') { doGuard(); return; }
+    if (act === 'potion') { doPotion(t.getAttribute('data-id')); return; }
+    if (act === 'buy-potion') {
+      const r = CAW.campaign.buyPotion(S.camp, t.getAttribute('data-id'));
+      if (!r.ok) toast(r.error); else save();
+      render(); return;
+    }
+    if (act === 'codex') { showCodex(); return; }
+    if (act === 'codex-open') {
+      const id = t.getAttribute('data-id');
+      modal('<div class="brief-modal">' + histBlock(id, true) + '<div class="twist-card"><b>' + esc(CAW.HISTORY[id].twist.name) + '</b><p>' + esc(CAW.HISTORY[id].twist.desc) + '</p></div>' +
+        '<button class="btn wide" data-act="codex">Back to the Chronicle</button></div>');
+      return;
+    }
+    if (act === 'deploy-auto') { autoDeploy(); render(); return; }
+    if (act === 'engage') { confirmDeploy(); return; }
+
+    if (act === 'steal') { S.steal = !S.steal; render(); return; }
+    if (act === 'special') {
+      const b = S.battle;
+      if (!b) return;
+      const r = CAW.battle.useSpecial(b, 'player');
+      if (!r.ok) { toast(r.error); return; }
+      toast(r.text);
+      render();
+      if (b.status !== 'active') { finishBattle(); return; }
+      S.busy = true;
+      render();
+      setTimeout(maybeAi, 600);
+      return;
+    }
+    if (act === 'to-map') {
+      S.battle = null;
+      S.deploy = null;
+      S.menu = null;
+      S.selProv = null;
+      S.resultShown = false;
+      S.view = 'map';
+      closeModal();
+      render();
+      return;
+    }
+    if (act === 'deploy-piece') { selectDeployPiece(t.getAttribute('data-uid')); return; }
+  }
+
+  /* ------------------------------------------------------------ render */
+  function audioCiv() { return (S.battle && S.view === 'battle' ? S.battle.playerCiv : (S.camp && S.camp.civId)) || S.pick || 'rome'; }
+  function updateSoundBtn() {
+    let el = document.getElementById('snd-btn');
+    if (!el) { el = document.createElement('button'); el.id = 'snd-btn'; el.setAttribute('data-act', 'sound'); document.body.appendChild(el); }
+    el.textContent = CAW.audio && CAW.audio.muted ? '🔇' : '🔊';
+    el.title = CAW.audio && CAW.audio.muted ? 'Music off' : 'Music on';
+  }
+  function render() {
+    if (CAW.audio) {
+      if (S.moodView !== S.view) { S.moodView = S.view; CAW.audio.setMood(S.view === 'battle' ? 'battle' : 'camp', audioCiv()); }
+      updateSoundBtn();
+    }
+    updateTopbar();
+    if (S.view === 'title') screenEl.innerHTML = viewTitle();
+    else if (S.view === 'civs') screenEl.innerHTML = viewCivs();
+    else if (S.view === 'map') screenEl.innerHTML = viewMap();
+    else if (S.view === 'deploy') screenEl.innerHTML = viewDeploy();
+    else if (S.view === 'battle') screenEl.innerHTML = viewBattle();
+  }
+
+  document.addEventListener('click', onClick);
+  if (CAW.audio) {
+    CAW.audio.load();
+    ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) {
+      document.addEventListener(ev, function () { CAW.audio.unlock(); }, { once: true, capture: true });
+    });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) CAW.audio.pause(); else CAW.audio.resume(); });
+    window.addEventListener('pagehide', function () { CAW.audio.pause(); });
+  }
+  setInterval(tickRelief, 1000);
+
+  /* Android (Capacitor): the hardware Back button works like a game's Back button — it closes
+   * what is open, steps back one screen, and only quits after a deliberate double press. */
+  let backArmedAt = 0;
+  function onAndroidBack() {
+    if (document.querySelector('.promo-modal')) return;                    // a promotion must be chosen
+    if (modalEl.innerHTML.trim()) { closeModal(); return; }
+    if (S.menu) { S.menu = null; render(); return; }
+    if (S.selected) { S.selected = null; S.moves = []; S.steal = false; render(); return; }
+    if (S.inspect) { S.inspect = null; render(); return; }
+    if (S.view === 'civs') { S.view = 'title'; render(); return; }
+    if (S.view === 'deploy') { S.deploy = null; S.view = 'map'; render(); return; }
+    const now = Date.now();
+    if (now - backArmedAt < 2000) {
+      try { window.Capacitor.Plugins.App.exitApp(); } catch (e) { /* ignore */ }
+      return;
+    }
+    backArmedAt = now;
+    toast(S.view === 'battle' ? 'Press Back again to quit — this battle will be lost.' : 'Press Back again to quit.');
+  }
+  try {
+    const cap = window.Capacitor;
+    if (cap && cap.Plugins && cap.Plugins.App) cap.Plugins.App.addListener('backButton', onAndroidBack);
+  } catch (e) { /* not running inside the Android shell */ }
+  let resizeTimer = null;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () { if (S.view === 'map') render(); }, 150);
+  });
+
+  // Debug handle: handy from the console and for preview/screenshot pages.
+  window.CAW_UI = { state: S, showDuel: showDuel, render: render, finishBattle: finishBattle };
+
+  render();
+})();

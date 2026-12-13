@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chess: A Tale of the Ancient World</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ancient World">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230a0705'/%3E%3Cpath d='M20 50 L24 26 H40 L44 50Z M18 54 H46 V50 H18Z M22 26 V16 H27 V20 H31 V16 H33 V20 H37 V16 H42 V26Z' fill='%23e3b64d'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0a0705">
+</head>
+<body>
+<div class="vignette" aria-hidden="true"></div>
+<header id="topbar" class="topbar"></header>
+<main id="screen" class="screen"></main>
+<div id="modal-root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="src/data/pieces.js"></script>
+<script src="src/data/items.js"></script>
+<script src="src/data/actions.js"></script>
+<script src="src/data/civs.js"></script>
+<script src="src/data/world.js"></script>
+<script src="src/data/history.js"></script>
+<script src="src/data/terrain.js"></script>
+<script src="src/data/portraits.js"></script>
+<script src="src/data/pieceart.js"></script>
+<script src="src/engine/rng.js"></script>
+<script src="src/engine/rules.js"></script>
+<script src="src/engine/board.js"></script>
+<script src="src/engine/check.js"></script>
+<script src="src/engine/abilities.js"></script>
+<script src="src/engine/battle.js"></script>
+<script src="src/engine/ai.js"></script>
+<script src="src/engine/campaign.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/app.js"></script>
+<script>
+/* Installable + offline (browser/PWA only; the native Android shell already bundles the files). */
+if ('serviceWorker' in navigator && !window.Capacitor && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+}
+</script>
+</body>
+</html>
