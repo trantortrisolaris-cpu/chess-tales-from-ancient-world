@@ -26,6 +26,7 @@
     menu: null,      // open action menu: { uid, r, c }
     busy: false,
     resultShown: false,
+    mp: null,          // skirmish (multiplayer) state, see viewMpSetup
     enemyAttack: null  // { from: {r,c}, to: {r,c} } — flecha indicativa del ataque enemigo
   };
 
@@ -96,6 +97,7 @@
       '<p class="lede">' + T('Build a host. Roll the die. March across the ancient world.') + '</p>' +
       '<div class="btn-row">' +
         '<button class="btn" data-act="new">' + T('New Campaign') + '</button>' +
+        '<button class="btn" data-act="mp">⚔ ' + T('Multiplayer') + '</button>' +
         (hasSave ? '<button class="btn ghost" data-act="continue">' + T('Continue') + '</button>' : '') +
         '<button class="btn ghost" data-act="help">' + T('Rules') + '</button>' +
         '<button class="btn ghost" data-act="lang">' + langLabel() + '</button>' +
@@ -293,6 +295,11 @@
   }
 
   /* A piece drawn in its civilization's own style. */
+  /* Who is at the controls this turn: always the player in the campaign; in a skirmish,
+   * whichever side is to move (two humans share the device). */
+  function ctl(b) { return S.mp ? b.turn : 'player'; }
+  function mpName(i) { return T('Player {n}', { n: i + 1 }) + ' · ' + CAW.CIVS[S.mp.p[i].civId].name; }
+
   function ico(type, civId, side) { return CAW.pieceIcon(type, civId, side || 'player'); }
 
   function itemChips(ids) {
@@ -571,9 +578,9 @@
       const sel = d.selected === p.uid ? ' selected' : '';
       const pos = d.placements[p.uid];
       return '<div class="deploy-row' + sel + '" data-act="deploy-piece" data-uid="' + p.uid + '" ' +
-        'style="--pc:' + (CAW.CIVS[S.camp.civId].color2) + '">' +
-        '<span class="deploy-glyph">' + ico(p.type, S.camp.civId) + '</span>' +
-        '<span class="deploy-name">' + CAW.pieceName(p.type, S.camp.civId) + '</span>' +
+        'style="--pc:' + (CAW.CIVS[d.civ].color2) + '">' +
+        '<span class="deploy-glyph">' + ico(p.type, d.civ, d.side) + '</span>' +
+        '<span class="deploy-name">' + CAW.pieceName(p.type, d.civ) + '</span>' +
         (placed ? '<span class="deploy-at">' + T('at') + ' ' + String.fromCharCode(97 + pos.c) + (rows - pos.r) + '</span>' : '<span class="deploy-at">—</span>') +
         '</div>';
     }).join('');
@@ -595,7 +602,7 @@
           (blocked ? 'disabled' : '') + '>' +
           (tid !== 'plain' ? '<span class="terr t-' + tid + '"></span>' : '') +
           (blocked ? '<span class="deploy-obstacle">╳</span>' : '') +
-          (uid ? '<span class="deploy-piece" style="--pc:' + CAW.CIVS[S.camp.civId].color2 + '">' + ico(piece.type, S.camp.civId) + '</span>' : '') +
+          (uid ? '<span class="deploy-piece" style="--pc:' + CAW.CIVS[d.civ].color2 + '">' + ico(piece.type, d.civ, d.side) + '</span>' : '') +
           '</button>';
       }
     }
@@ -613,14 +620,14 @@
         '<div class="deploy-roster">' + rosterHtml + '</div>' +
         '<div class="deploy-actions">' +
           '<button class="btn" data-act="deploy-auto">' + T('Auto-deploy') + '</button>' +
-          '<button class="btn ghost" data-act="to-map">' + T('Cancel') + '</button>' +
+          '<button class="btn ghost" data-act="' + (d.mp ? 'mp-setup' : 'to-map') + '">' + T('Cancel') + '</button>' +
         '</div>' +
         '<div class="deploy-hint">' + T('Tap a unit, then tap an empty square in your half to place it. Tap a placed unit to move it.') + '</div>' +
       '</aside>' +
       '<section class="deploy-board-col">' +
         '<div class="battle-head">' +
           '<span>' + esc(d.provName === enemy.name ? enemy.name : d.provName + ' · ' + enemy.name) + '</span>' +
-          '<span class="turn-banner">' + T('Your deployment') + '</span>' +
+          '<span class="turn-banner">' + (d.mp ? esc(mpName(d.player)) : T('Your deployment')) + '</span>' +
           '<span>' + rows + '×' + cols + '</span>' +
         '</div>' +
         '<div class="board deploy-board" style="--rows:' + rows + ';--cols:' + cols + '">' + squares + '</div>' +
@@ -853,14 +860,14 @@
   }
 
   function potionButtons(b, p) {
-    if (p.side !== 'player' || b.turn !== 'player' || p.stunned > 0 || p.dosed) return '';
-    if (b.potionUse.player >= CAW.battle.POTION_LIMITS.perBattle) return '';
+    if (p.side !== b.turn || b.turn !== ctl(b) || p.stunned > 0 || p.dosed) return '';
+    if (b.potionUse[p.side] >= CAW.battle.POTION_LIMITS.perBattle) return '';
     const max = CAW.rules.stats(p).maxHp;
-    return CAW.POTION_ORDER.filter(function (id) { return b.potions.player[id] > 0; }).map(function (id) {
+    return CAW.POTION_ORDER.filter(function (id) { return b.potions[p.side][id] > 0; }).map(function (id) {
       const pot = CAW.POTIONS[id];
       const useless = pot.heal && p.hp >= max;
       return '<button class="potion-btn" data-act="potion" data-id="' + id + '"' + (useless ? ' disabled' : '') + ' title="' + esc(pot.desc) + '">' +
-        pot.icon + ' ' + pot.name + ' ×' + b.potions.player[id] + '</button>';
+        pot.icon + ' ' + pot.name + ' ×' + b.potions[p.side][id] + '</button>';
     }).join('');
   }
 
@@ -908,20 +915,20 @@
     if (h) bits.push('<span class="sc-name" title="' + esc(t.desc) + '">⚑ ' + esc(h.title) + ' · ' + esc(h.year) + '</span>');
     if (t) bits.push('<span class="sc-twist">' + esc(t.name) + ': ' + esc(t.desc) + '</span>');
     if (lp.gold || lp.relics.length) bits.push('<span class="sc-loot">' + T('Loot:') + ' ' + lp.gold + 'g' + (lp.relics.length ? ' +' + TN(lp.relics.length, '{n} relic', '{n} relics') : '') + '</span>');
-    bits.push('<span class="sc-pot">' + T('Potions') + ' ' + b.potionUse.player + '/' + CAW.battle.POTION_LIMITS.perBattle + '</span>');
-    return '<div class="scenario-banner">' + bits.join('') + '</div>';
+    if (!b.skirmish) bits.push('<span class="sc-pot">' + T('Potions') + ' ' + b.potionUse.player + '/' + CAW.battle.POTION_LIMITS.perBattle + '</span>');
+    return bits.length ? '<div class="scenario-banner">' + bits.join('') + '</div>' : '';
   }
 
   function viewBattle() {
     const b = S.battle;
     const pc = CAW.CIVS[b.playerCiv];
     const ec = CAW.CIVS[b.enemyCiv];
-    const sp = CAW.abilities.specialInfo(b, 'player');
+    const sp = CAW.abilities.specialInfo(b, ctl(b));
     const playerPieces = b.pieces.filter(function (p) { return p.side === 'player'; });
     const enemyPieces = b.pieces.filter(function (p) { return p.side === 'enemy'; });
 
     const ability = '<div class="ability-card">' +
-      '<h4>' + sp.name + '</h4>' +
+      '<h4>' + (S.mp ? esc(CAW.CIVS[b.turn === 'player' ? b.playerCiv : b.enemyCiv].name) + ' · ' : '') + sp.name + '</h4>' +
       '<p>' + sp.desc + '</p>' +
       (sp.kind === 'active'
         ? '<button class="btn small" data-act="special"' + (sp.available ? '' : ' disabled') + '>' +
@@ -943,16 +950,18 @@
 
     return '<div class="battle-wrap">' +
       '<aside class="panel army-panel">' +
-        '<h4>' + T('Your host') + ' · ' + pc.name + '</h4>' +
+        '<h4>' + (S.mp ? esc(mpName(0)) : T('Your host') + ' · ' + pc.name) + '</h4>' +
         '<div class="army-list">' + armyRows(playerPieces) + '</div>' +
       '</aside>' +
       '<section class="board-col">' +
         '<div class="battle-head">' +
-          '<span>' + ec.name + '</span>' +
+          '<span>' + (S.mp ? '' : ec.name) + '</span>' +
           '<span class="turn-banner' + (b.turn === 'enemy' ? ' enemy' : '') + (b.check && b.check[b.turn] ? ' incheck' : '') + '">' +
-            (b.check && b.check[b.turn]
-              ? (b.turn === 'player' ? '♚ ' + T('CHECK — save your King') : T('Enemy King in check'))
-              : T(b.turn === 'player' ? 'Your move' : 'Enemy moves')) + '</span>' +
+            (S.mp
+              ? (b.check && b.check[b.turn] ? '♚ ' : '') + esc(T('{who} to move', { who: mpName(b.turn === 'player' ? 0 : 1) }))
+              : (b.check && b.check[b.turn]
+                ? (b.turn === 'player' ? '♚ ' + T('CHECK — save your King') : T('Enemy King in check'))
+                : T(b.turn === 'player' ? 'Your move' : 'Enemy moves'))) + '</span>' +
           '<span>' + T('Turn {n}', { n: b.turnCount }) + '</span>' +
         '</div>' +
         scenarioBanner(b) +
@@ -961,7 +970,7 @@
       '</section>' +
       '<aside class="panel side-panel">' +
         '<div>' +
-          '<h4>' + T('Enemy host') + ' · ' + ec.name + '</h4>' +
+          '<h4>' + (S.mp ? esc(mpName(1)) : T('Enemy host') + ' · ' + ec.name) + '</h4>' +
           '<div class="army-list">' + armyRows(enemyPieces) + '</div>' +
         '</div>' +
         commander +
@@ -981,7 +990,7 @@
   }
 
   function showDuel(d, done) {
-    if (CAW.audio) CAW.audio.sfx(d.crit ? 'crit' : (d.hit ? 'hit' : 'miss'));
+    if (CAW.audio) CAW.audio.attack(d, 0.62);
     const a = d.attacker, def = d.defender;
     const aS = CAW.rules.stats(a), dS = CAW.rules.stats(def);
     const act = d.action || CAW.ACTIONS.strike;
@@ -1245,6 +1254,7 @@
       obstacles: cfg.obstacles,
       terrain: cfg.terrain,
       terrainMap: CAW.campaign.terrainFor(S.camp, id),
+      civ: S.camp.civId, side: 'player',
       enemyName: CAW.CIVS[cfg.enemyCiv].name,
       pieces: S.camp.roster.map(function (r) { return { uid: r.uid, type: r.type }; }),
       placements: {},
@@ -1296,6 +1306,7 @@
     const placedUuids = Object.keys(d.placements);
     if (placedUuids.length !== d.pieces.length) { toast(T('Place every unit before engaging.')); return; }
     if (!d.pieces.some(function (p) { return p.type === 'king' && d.placements[p.uid]; })) { toast(T('Your King must be deployed.')); return; }
+    if (d.mp) { mpConfirmDeploy(d); return; }
 
     const camp = S.camp;
     const playerDeploy = placedUuids.map(function (uid) {
@@ -1361,7 +1372,7 @@
   function handleSquare(r, c) {
     const b = S.battle;
     if (!b || b.status !== 'active' || S.busy) return;
-    if (b.turn !== 'player') return;
+    if (b.turn !== ctl(b)) return;
     if (S.menu) S.menu = null;
 
     const piece = b.board[r][c];
@@ -1375,12 +1386,12 @@
         return;
       }
       if (mv) { doPlayerMove(S.selected, r, c, 'strike'); return; }
-      if (piece && piece.side === 'player' && piece === S.selected) {
+      if (piece && piece.side === b.turn && piece === S.selected) {
         S.selected = null; S.moves = []; S.steal = false; render(); return;
       }
     }
 
-    if (piece && piece.side === 'player' && piece.hp > 0) {
+    if (piece && piece.side === b.turn && piece.hp > 0) {
       S.inspect = null;
       S.selected = piece;
       S.moves = CAW.check.legalMoves(b, piece);
@@ -1391,7 +1402,7 @@
     }
 
     // Tapping an enemy piece (not attackable) inspects it: its stats, with the ground under it.
-    if (piece && !piece.obstacle && piece.side === 'enemy' && piece.hp > 0) {
+    if (piece && !piece.obstacle && piece.side !== b.turn && piece.hp > 0) {
       S.inspect = piece;
       S.selected = null; S.moves = []; S.steal = false;
       render();
@@ -1441,8 +1452,8 @@
     const opts = CAW.battle.PROMOTIONS.map(function (t) {
       const st = CAW.rules.stats({ type: t, level: pawn.level, items: pawn.items });
       return '<button class="promo-opt" data-act="promote" data-type="' + t + '">' +
-        '<span class="pg">' + ico(t, pawn.civ, 'player') + '</span>' +
-        '<b>' + CAW.pieceName(t, S.battle.playerCiv) + '</b>' +
+        '<span class="pg">' + ico(t, pawn.civ, pawn.side) + '</span>' +
+        '<b>' + CAW.pieceName(t, pawn.civ) + '</b>' +
         '<small>HP ' + st.maxHp + ' · ATK ' + st.atk + ' · DEF ' + st.def + ' · MOV ' + st.mov + '</small></button>';
     }).join('');
     modalEl.innerHTML = '<div class="modal-backdrop"><div class="modal promo-modal">' +
@@ -1452,7 +1463,7 @@
 
   function doGuard() {
     const b = S.battle;
-    if (!b || !S.selected || S.busy || b.turn !== 'player') return;
+    if (!b || !S.selected || S.busy || b.turn !== ctl(b)) return;
     S.busy = true;
     const res = CAW.battle.tryGuard(b, S.selected);
     S.selected = null; S.moves = []; S.menu = null; S.steal = false;
@@ -1463,7 +1474,7 @@
 
   function doPotion(id) {
     const b = S.battle;
-    if (!b || !S.selected || S.busy || b.turn !== 'player') return;
+    if (!b || !S.selected || S.busy || b.turn !== ctl(b)) return;
     const res = CAW.battle.tryPotion(b, S.selected, id);
     if (!res.ok) { toast(res.error); return; }
     if (CAW.audio) CAW.audio.sfx('potion');
@@ -1481,7 +1492,7 @@
     if (!b) return;
     if (b.status !== 'active') { finishBattle(); return; }
     if (CAW.audio && b.check && b.check[b.turn] && S.checkSfx !== b.log.length) { S.checkSfx = b.log.length; CAW.audio.sfx('check'); }
-    if (b.turn === 'enemy') {
+    if (b.turn === 'enemy' && !S.mp) {
       S.busy = true;
       render();
       setTimeout(aiTurn, 520);
@@ -1556,6 +1567,7 @@
   function finishBattle() {
     if (!S.battle || S.resultShown) return;
     S.resultShown = true;
+    if (S.mp) { showMpResult(); return; }
     const before = S.camp ? S.camp.roster.map(function (r) {
       return { uid: r.uid, level: r.level, xp: r.xp };
     }) : [];
@@ -1634,6 +1646,7 @@
     const act = t.getAttribute('data-act');
     if (act === 'sound') { CAW.audio.unlock(); CAW.audio.toggle(); updateSoundBtn(); return; }
     if (CAW.audio && act !== 'sq' && act !== 'do-action') CAW.audio.sfx('click');
+    if (mpClick(act, t)) return;
 
     if (act === 'sq') {
       if (S.view === 'deploy') { handleDeploySquare(+t.getAttribute('data-r'), +t.getAttribute('data-c')); return; }
@@ -1766,7 +1779,7 @@
     if (act === 'special') {
       const b = S.battle;
       if (!b) return;
-      const r = CAW.battle.useSpecial(b, 'player');
+      const r = CAW.battle.useSpecial(b, ctl(b));
       if (!r.ok) { toast(r.error); return; }
       toast(r.text);
       render();
@@ -1788,6 +1801,219 @@
       return;
     }
     if (act === 'deploy-piece') { selectDeployPiece(t.getAttribute('data-uid')); return; }
+  }
+
+  /* ------------------------------------------------------------ multiplayer (skirmish) */
+  /* Two players, one device. Setup -> each player raises an army in private -> each deploys
+   * in private -> battle. Player 1 holds the south, Player 2 the north. */
+  function mpInit() {
+    S.mp = { setup: { civ: ['rome', 'celts'], budget: [CAW.skirmish.DEFAULT_BUDGET, CAW.skirmish.DEFAULT_BUDGET], field: 'grass' }, p: null, cur: 0, deploys: [], pass: null };
+    S.view = 'mp-setup';
+  }
+
+  function viewMpSetup() {
+    const st = S.mp.setup;
+    const col = function (i) {
+      const civs = CAW.CIV_ORDER.map(function (id) {
+        const taken = st.civ[1 - i] === id, on = st.civ[i] === id;
+        return '<button class="mp-civ' + (on ? ' on' : '') + '" data-act="mp-civ" data-p="' + i + '" data-civ="' + id + '"' + (taken ? ' disabled' : '') +
+          ' style="--civ:' + CAW.CIVS[id].color + '"><span class="mp-civ-ico">' + ico('king', id, i ? 'enemy' : 'player') + '</span><b>' + esc(CAW.CIVS[id].name) + '</b></button>';
+      }).join('');
+      const budgets = CAW.skirmish.BUDGETS.map(function (v) {
+        return '<button class="mp-chip' + (st.budget[i] === v ? ' on' : '') + '" data-act="mp-budget" data-p="' + i + '" data-v="' + v + '">' + v + 'g</button>';
+      }).join('');
+      const c = CAW.CIVS[st.civ[i]];
+      return '<div class="mp-col">' +
+        '<h3>' + T('Player {n}', { n: i + 1 }) + ' <small>' + T(i ? 'north' : 'south') + '</small></h3>' +
+        '<div class="mp-civs">' + civs + '</div>' +
+        '<p class="mp-ability"><b>' + esc(c.ability) + '</b> — ' + esc(c.abilityDesc) + '</p>' +
+        '<h4>' + T('Gold budget') + '</h4><div class="mp-chips">' + budgets + '</div>' +
+      '</div>';
+    };
+    const fields = CAW.skirmish.FIELDS.map(function (f) {
+      return '<button class="mp-chip' + (st.field === f ? ' on' : '') + '" data-act="mp-field" data-v="' + f + '">' + terrainName(f) + '</button>';
+    }).join('');
+    return '<div class="page-head">' +
+      '<p class="kicker">' + T('Skirmish') + '</p>' +
+      '<h2>' + T('Multiplayer battle') + '</h2>' +
+      '<p class="sub">' + T('Two players, one device. Each chooses a civilization and a gold budget, raises an army in secret, and then you take turns on the same board.') + '</p>' +
+    '</div>' +
+    '<div class="mp-setup">' + col(0) + '<div class="mp-vs">' + T('versus') + '</div>' + col(1) + '</div>' +
+    '<div class="mp-field"><h4>' + T('Battlefield') + '</h4><div class="mp-chips">' + fields + '</div></div>' +
+    '<div class="btn-row center">' +
+      '<button class="btn" data-act="mp-start">' + T('Raise the armies') + '</button>' +
+      '<button class="btn ghost" data-act="mp-quit">' + T('Back') + '</button>' +
+    '</div>';
+  }
+
+  function mpStats(e) {
+    const st = CAW.rules.stats(e);
+    return 'HP ' + st.maxHp + ' · ATK ' + st.atk + ' · DEF ' + st.def + ' · DMG ' + st.dmg + ' · MOV ' + st.mov;
+  }
+
+  function viewMpArmy() {
+    const i = S.mp.cur, army = S.mp.p[i], civ = CAW.CIVS[army.civId], side = i ? 'enemy' : 'player';
+    const K = CAW.skirmish;
+    const rows = army.roster.map(function (e) {
+      const lc = K.levelCost(e);
+      return '<div class="roster-row mp-row">' +
+        '<span class="roster-glyph">' + ico(e.type, army.civId, side) + '</span>' +
+        '<div class="roster-meta"><div><b>' + esc(CAW.pieceName(e.type, army.civId)) + '</b><span class="lv-chip">' + T('Lv') + ' ' + e.level + '</span></div>' +
+          '<div class="roster-stats">' + mpStats(e) + '</div>' +
+          '<div class="roster-items">' + (e.items.length ? itemChips(e.items) : '<span class="hint">' + T('no gear') + '</span>') + '</div></div>' +
+        '<div class="roster-actions mp-acts">' +
+          (lc == null ? '<span class="chip">MAX</span>'
+            : '<button class="mp-lvl" data-act="mp-lvl" data-uid="' + e.uid + '"' + (army.gold < lc ? ' disabled' : '') + ' title="' + T('Raise a level') + '">▲ ' + T('Lv') + ' ' + (e.level + 1) + ' · ' + lc + 'g</button>') +
+          '<button class="mini" data-act="mp-gear" data-uid="' + e.uid + '" title="' + T('Weapons and gear') + '">✦</button>' +
+          (e.type !== 'king' ? '<button class="mini danger" data-act="mp-remove" data-uid="' + e.uid + '" title="' + T('Dismiss') + '">×</button>' : '') +
+        '</div>' +
+      '</div>';
+    }).join('');
+    const shop = CAW.PIECE_ORDER.filter(function (t) { return t !== 'king'; }).map(function (t) {
+      const base = CAW.PIECES[t];
+      return '<button class="shop-item" data-act="mp-hire" data-type="' + t + '"' + (army.gold < base.cost ? ' disabled' : '') + '>' +
+        '<span class="glyph">' + ico(t, army.civId, side) + '</span>' +
+        '<span class="shop-meta"><b>' + esc(CAW.pieceName(t, army.civId)) + '</b><small>' + base.cost + 'g · ' + base.hp + ' HP</small></span><span class="plus">+</span></button>';
+    }).join('');
+    return '<div class="page-head">' +
+      '<p class="kicker">' + esc(mpName(i)) + '</p>' +
+      '<h2>' + T('Raise your army') + '</h2>' +
+      '<p class="sub">' + T('In a skirmish, gold also buys experience: raise any piece a level, up to level {n}.', { n: CAW.rules.MAX_LEVEL }) + '</p>' +
+    '</div>' +
+    '<div class="mp-army">' +
+      '<section class="panel">' +
+        '<div class="panel-head"><h3>' + T('Your host') + '</h3><span class="gold-pill">' + T('{n} of {max} gold left', { n: army.gold, max: army.budget }) + '</span></div>' +
+        '<p class="hint">' + T('{n}/{max} pieces', { n: army.roster.length, max: CAW.LIMITS.maxPieces }) + '</p>' +
+        '<div class="roster">' + rows + '</div>' +
+      '</section>' +
+      '<section class="panel">' +
+        '<div class="panel-head"><h3>' + T('Recruit') + '</h3></div><div class="shop-grid">' + shop + '</div>' +
+        '<p class="mp-ability"><b>' + esc(civ.ability) + '</b> — ' + esc(civ.abilityDesc) + '</p>' +
+      '</section>' +
+    '</div>' +
+    '<div class="btn-row center">' +
+      '<button class="btn" data-act="mp-ready">' + T('Army ready') + '</button>' +
+      '<button class="btn ghost" data-act="mp-setup">' + T('Back') + '</button>' +
+    '</div>';
+  }
+
+  function mpGear(uid) {
+    const army = S.mp.p[S.mp.cur], e = army.roster.find(function (x) { return x.uid === uid; });
+    if (!e) return;
+    const has = CAW.campaign.itemsOfKind(e, 'gear').length >= CAW.LIMITS.maxGear;
+    const gear = CAW.GEAR_ORDER.map(function (id) {
+      const it = CAW.ITEMS[id], fits = !it.only || it.only.indexOf(e.type) >= 0;
+      const can = army.gold >= it.cost && !has && fits;
+      return '<button class="relic-opt" data-act="mp-buy-item" data-uid="' + uid + '" data-item="' + id + '"' + (can ? '' : ' disabled') + '>' +
+        '<b>' + esc(it.name) + '</b><span>' + esc(fits ? it.desc : T('does not suit a {p}', { p: CAW.PIECES[e.type].name })) + '</span><i>' + it.cost + 'g</i></button>';
+    }).join('');
+    modal('<h3>' + T('Quartermaster') + '</h3>' +
+      '<p class="hint">' + esc(CAW.pieceName(e.type, army.civId)) + ' · ' + T('Lv') + ' ' + e.level + ' — ' + T('carries') + ' ' + itemChips(e.items) + ' · ' + T('{n} of {max} gold left', { n: army.gold, max: army.budget }) + '</p>' +
+      '<h4 class="shop-title">' + T('Weapons and gear') + ' <small>(' + T(has ? 'already carrying gear' : 'one per piece') + ')</small></h4>' +
+      '<div class="relic-grid">' + gear + '</div>' +
+      '<button class="btn ghost wide" data-act="close">' + T('Close') + '</button>');
+  }
+
+  /* Hand the device over: nothing secret is on screen until the next player confirms. */
+  function mpPass(i, then) { S.mp.pass = { i: i, then: then }; S.view = 'mp-pass'; closeModal(); render(); }
+  function viewMpPass() {
+    const ps = S.mp.pass, civ = S.mp.p[ps.i].civId;
+    const what = ps.then === 'army' ? T('Your rival should look away while you raise your army.')
+      : ps.then === 'deploy' ? T('Your rival should look away while you deploy.') : T('The battle begins: you move first.');
+    return '<div class="title-screen mp-pass">' +
+      '<div class="mp-pass-ico">' + ico('king', civ, ps.i ? 'enemy' : 'player') + '</div>' +
+      '<p class="kicker">' + esc(mpName(ps.i)) + '</p>' +
+      '<h2>' + T('Pass the device to Player {n}', { n: ps.i + 1 }) + '</h2>' +
+      '<p class="lede">' + what + '</p>' +
+      '<div class="btn-row center"><button class="btn" data-act="mp-go">' + T('I am Player {n}', { n: ps.i + 1 }) + '</button></div>' +
+    '</div>';
+  }
+
+  function rot(m) { return m.slice().reverse().map(function (row) { return row.slice().reverse(); }); }
+
+  function mpDeploy(i) {
+    const army = S.mp.p[i], foe = S.mp.p[1 - i];
+    S.deploy = {
+      mp: true, player: i, civ: army.civId, side: i ? 'enemy' : 'player',
+      provId: null, provName: CAW.CIVS[foe.civId].name, enemyCiv: foe.civId,
+      rows: 8, cols: 8, obstacles: [], terrain: S.mp.field,
+      terrainMap: i ? rot(S.mp.terrainMap) : S.mp.terrainMap,     // each player sees the field from their own side
+      pieces: army.roster.map(function (r) { return { uid: r.uid, type: r.type }; }),
+      placements: {}, selected: null
+    };
+    S.view = 'deploy';
+    render();
+  }
+
+  function mpConfirmDeploy(d) {
+    const list = Object.keys(d.placements).map(function (uid) {
+      const pos = d.placements[uid];
+      return d.player ? { uid: uid, r: d.rows - 1 - pos.r, c: d.cols - 1 - pos.c } : { uid: uid, r: pos.r, c: pos.c };
+    });
+    S.mp.deploys[d.player] = list;
+    S.deploy = null;
+    if (d.player === 0) mpPass(1, 'deploy'); else mpPass(0, 'battle');
+  }
+
+  function mpStartBattle() {
+    S.battle = CAW.skirmish.battle({ p: S.mp.p, deploys: S.mp.deploys, field: S.mp.field, terrainMap: S.mp.terrainMap, seed: S.mp.seed });
+    S.view = 'battle';
+    S.selected = null; S.moves = []; S.menu = null; S.steal = false; S.busy = false; S.resultShown = false; S.inspect = null;
+    render();
+  }
+
+  function showMpResult() {
+    const b = S.battle;
+    if (CAW.audio) CAW.audio.setMood(b.status === 'draw' ? 'defeat' : 'victory', b.status === 'lost' ? b.enemyCiv : b.playerCiv);
+    const w = b.status === 'won' ? 0 : (b.status === 'lost' ? 1 : -1);
+    const why = { checkmate: T('Checkmate!'), king: T('{king} has fallen', { king: CAW.pieceName('king', w ? b.playerCiv : b.enemyCiv) }), annihilation: T('Not a piece of the rival host is left standing.'), turns: T('Neither host can break the other. The war grinds on.') }[b.endReason] || '';
+    modal('<div class="mp-result">' +
+      (w >= 0 ? '<div class="mp-pass-ico">' + ico('king', S.mp.p[w].civId, w ? 'enemy' : 'player') + '</div>' : '') +
+      '<p class="kicker">' + T('Skirmish') + ' · ' + T('Turn {n}', { n: b.turnCount }) + '</p>' +
+      '<h2>' + (w >= 0 ? esc(T('{who} wins!', { who: mpName(w) })) : T('Deadlock')) + '</h2>' +
+      '<p class="lede">' + esc(why) + '</p>' +
+      '<div class="btn-row center">' +
+        '<button class="btn" data-act="mp-rematch">' + T('Rematch') + '</button>' +
+        '<button class="btn ghost" data-act="mp-setup">' + T('New skirmish') + '</button>' +
+        '<button class="btn ghost" data-act="mp-quit">' + T('Main menu') + '</button>' +
+      '</div></div>');
+  }
+
+  /* Returns true when the click was a multiplayer action. */
+  function mpClick(act, t) {
+    if (act.indexOf('mp-') !== 0 && act !== 'mp') return false;
+    const K = CAW.skirmish;
+    const army = S.mp && S.mp.p ? S.mp.p[S.mp.cur] : null;
+    const uid = t.getAttribute('data-uid');
+    const after = function (r, sfx) { if (!r.ok) toast(r.error); else if (CAW.audio && sfx) CAW.audio.sfx(sfx); render(); };
+    if (act === 'mp') { mpInit(); render(); return true; }
+    if (act === 'mp-quit') { S.mp = null; S.battle = null; S.deploy = null; closeModal(); S.view = 'title'; render(); return true; }
+    if (act === 'mp-setup') { if (!S.mp) mpInit(); S.battle = null; S.deploy = null; closeModal(); S.view = 'mp-setup'; render(); return true; }
+    if (act === 'mp-civ') { S.mp.setup.civ[+t.getAttribute('data-p')] = t.getAttribute('data-civ'); render(); return true; }
+    if (act === 'mp-budget') { S.mp.setup.budget[+t.getAttribute('data-p')] = +t.getAttribute('data-v'); render(); return true; }
+    if (act === 'mp-field') { S.mp.setup.field = t.getAttribute('data-v'); render(); return true; }
+    if (act === 'mp-start') {
+      const st = S.mp.setup;
+      S.mp.p = [K.army(st.civ[0], st.budget[0]), K.army(st.civ[1], st.budget[1])];
+      S.mp.field = st.field; S.mp.seed = (Date.now() % 1000000) + 1; S.mp.terrainMap = K.terrainMap(st.field, S.mp.seed);
+      S.mp.cur = 0; S.mp.deploys = [];
+      S.view = 'mp-army'; render(); return true;
+    }
+    if (act === 'mp-hire') { after(K.hire(army, t.getAttribute('data-type')), 'coin'); return true; }
+    if (act === 'mp-lvl') { after(K.levelUp(army, uid), 'levelup'); return true; }
+    if (act === 'mp-remove') { after(K.remove(army, uid)); return true; }
+    if (act === 'mp-gear') { mpGear(uid); return true; }
+    if (act === 'mp-buy-item') { const r = K.buyItem(army, uid, t.getAttribute('data-item')); if (!r.ok) { toast(r.error); return true; } if (CAW.audio) CAW.audio.sfx('coin'); closeModal(); render(); return true; }
+    if (act === 'mp-ready') { if (S.mp.cur === 0) { S.mp.cur = 1; mpPass(1, 'army'); } else mpPass(0, 'deploy'); return true; }
+    if (act === 'mp-go') {
+      const ps = S.mp.pass; S.mp.pass = null;
+      if (ps.then === 'army') { S.view = 'mp-army'; render(); }
+      else if (ps.then === 'deploy') mpDeploy(ps.i);
+      else mpStartBattle();
+      return true;
+    }
+    if (act === 'mp-rematch') { closeModal(); S.battle = null; S.mp.deploys = []; S.mp.seed++; mpPass(0, 'deploy'); return true; }
+    return false;
   }
 
   /* ------------------------------------------------------------ render */
@@ -1813,6 +2039,9 @@
     else if (S.view === 'deploy') screenEl.innerHTML = viewDeploy();
     else if (S.view === 'battle') screenEl.innerHTML = viewBattle();
     else if (S.view === 'victory') screenEl.innerHTML = viewVictory();
+    else if (S.view === 'mp-setup') screenEl.innerHTML = viewMpSetup();
+    else if (S.view === 'mp-army') screenEl.innerHTML = viewMpArmy();
+    else if (S.view === 'mp-pass') screenEl.innerHTML = viewMpPass();
   }
 
   document.addEventListener('click', onClick);
@@ -1838,7 +2067,9 @@
     if (S.inspect) { S.inspect = null; render(); return; }
     if (S.view === 'civs') { S.view = 'title'; render(); return; }
     if (S.view === 'difficulty') { S.view = 'civs'; render(); return; }
-    if (S.view === 'deploy') { S.deploy = null; S.view = 'map'; render(); return; }
+    if (S.view === 'deploy') { S.deploy = null; S.view = S.mp ? 'mp-setup' : 'map'; render(); return; }
+    if (S.view === 'mp-setup') { S.mp = null; S.view = 'title'; render(); return; }
+    if (S.view === 'mp-army' || S.view === 'mp-pass') { S.view = 'mp-setup'; render(); return; }
     if (S.view === 'victory') { S.camp = null; S.victory = null; S.view = 'title'; render(); return; }
     const now = Date.now();
     if (now - backArmedAt < 2000) {
@@ -1861,7 +2092,7 @@
   CAW.i18n.set(CAW.i18n.detect());
 
   // Debug handle: handy from the console and for preview/screenshot pages.
-  window.CAW_UI = { state: S, showDuel: showDuel, render: render, finishBattle: finishBattle };
+  window.CAW_UI = { state: S, showDuel: showDuel, showCommander: showCommander, openRelic: openRelic, showLanguages: showLanguages, render: render, finishBattle: finishBattle };
 
   render();
 })();

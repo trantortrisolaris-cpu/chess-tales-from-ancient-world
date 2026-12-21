@@ -151,7 +151,19 @@
     } else {
       deploy(south, 'player', rows, cols).forEach(function (pair) { CAW.board.put(b.board, pair[0], pair[1].r, pair[1].c); });
     }
-    deploy(north, 'enemy', rows, cols).forEach(function (pair) { CAW.board.put(b.board, pair[0], pair[1].r, pair[1].c); });
+    if (opts.enemyDeploy) {
+      const byUid = {};
+      north.forEach(function (p) { byUid[p.uid] = p; });
+      opts.enemyDeploy.forEach(function (d) {
+        const p = byUid[d.uid];
+        if (p && p.r == null && !b.board[d.r][d.c]) CAW.board.put(b.board, p, d.r, d.c);
+      });
+      north.forEach(function (p) {
+        for (let c = 0; c < cols && p.r == null; c++) if (!b.board[0][c]) CAW.board.put(b.board, p, 0, c);
+      });
+    } else {
+      deploy(north, 'enemy', rows, cols).forEach(function (pair) { CAW.board.put(b.board, pair[0], pair[1].r, pair[1].c); });
+    }
     b.pieces = south.concat(north);
     south.forEach(function (p) { (p.items || []).forEach(function (id) { if (CAW.ITEMS[id] && CAW.ITEMS[id].kind === 'relic') b.startRelics.push({ id: id, uid: p.uid }); }); });
     refreshCheck(b);
@@ -467,7 +479,7 @@
 
     // Promotion: after a move OR a capture that lands on the far rank.
     if (b.status === 'active' && piece.hp > 0 && reachedFarRank(b, piece)) {
-      if (opts.promoteTo === 'ask' && piece.side === 'player') {
+      if (opts.promoteTo === 'ask' && (piece.side === 'player' || b.skirmish)) {
         b.pendingPromotion = piece;          // the UI asks; the turn ends in choosePromotion
         res.promotionPending = true;
         b.lastAction = res;

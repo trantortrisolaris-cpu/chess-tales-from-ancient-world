@@ -6,17 +6,50 @@
   const CAW = global.CAW || (global.CAW = {});
   const INK = '#1a0f07';
 
-  function path(d, fill, sw) { return '<path d="' + d + '" fill="' + fill + '" stroke="' + INK + '" stroke-width="' + (sw == null ? 1.3 : sw) + '" stroke-linejoin="round"/>'; }
+  function path(d, fill, sw) { return '<path d="' + d + '" fill="' + fill + '" stroke="' + INK + '" stroke-opacity=".78" stroke-width="' + ((sw == null ? 1.3 : sw) * 0.8).toFixed(2) + '" stroke-linejoin="round"/>'; }
   function line(d, stroke, w) { return '<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="' + (w || 1.6) + '" stroke-linecap="round" stroke-linejoin="round"/>'; }
-  function circ(cx, cy, r, fill) { return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + fill + '" stroke="' + INK + '" stroke-width="1"/>'; }
+  function circ(cx, cy, r, fill) { return '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + fill + '" stroke="' + INK + '" stroke-opacity=".78" stroke-width=".8"/>'; }
+
+  /* Turned (lathe) silhouettes, like a carved Staunton piece: a profile of [y, half-width]
+   * pairs from the collar down to the foot, smoothed and mirrored. */
+  function smooth(pts) {
+    let d = '';
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+      const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+      d += ' C' + c1[0].toFixed(2) + ' ' + c1[1].toFixed(2) + ' ' + c2[0].toFixed(2) + ' ' + c2[1].toFixed(2) + ' ' + p2[0].toFixed(2) + ' ' + p2[1].toFixed(2);
+    }
+    return d;
+  }
+  function lathe(prof) {
+    const right = prof.map(function (q) { return [32 + q[1], q[0]]; });
+    const left = prof.slice().reverse().map(function (q) { return [32 - q[1], q[0]]; });
+    return 'M' + left[left.length - 1][0] + ' ' + left[left.length - 1][1] + ' L' + right[0][0] + ' ' + right[0][1] + smooth(right) +
+      ' L' + left[0][0] + ' ' + left[0][1] + smooth(left) + 'Z';
+  }
+  function widthAt(prof, y) {
+    for (let i = 0; i < prof.length - 1; i++) {
+      const a = prof[i], b = prof[i + 1];
+      if (y >= a[0] && y <= b[0]) return a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]);
+    }
+    return prof[prof.length - 1][1];
+  }
+  const PROFILE = {
+    pawn:   [[30, 6], [31.4, 4.2], [35, 4.7], [39, 6.6], [43, 9.4], [46, 11.6], [49, 12.6]],
+    bishop: [[29.6, 5.4], [31.2, 3.8], [36, 4.5], [40, 6.6], [44, 9.6], [49, 12.6]],
+    rook:   [[25, 10.6], [27.4, 9.2], [33, 8.5], [40, 9.2], [44, 10.8], [47, 12.4], [49, 13]],
+    queen:  [[28, 7], [30.2, 4.9], [35, 5.5], [40, 7.8], [44, 10.6], [47, 13], [49, 13.6]],
+    king:   [[28, 7.4], [30.2, 5.3], [35, 5.9], [40, 8.2], [44, 11], [47, 13.4], [49, 14]],
+    knight: [[42, 9.4], [45, 11.8], [47.5, 13], [49, 13.4]]
+  };
+  const COLLAR = { pawn: [30.4, 7.3], bishop: [30.2, 6.6], rook: [25.6, 11.6], queen: [28.8, 8.4], king: [28.8, 8.8] };
+  const KNIGHT = 'M19 45 C18.5 40 20.5 35 24.5 31.5 C22.5 28 22.4 23.5 25 19.8 L24 12.6 L29.2 16.6 C31.4 15.6 34.4 15.8 36.6 16.8 ' +
+    'C42.4 19.2 47 25 48 31 C48.4 33.4 47.2 35.4 45 35.4 C42.8 35.4 41.2 33.6 38.8 33.2 C36.8 33 35.8 34.8 37 36.8 C39.6 40 42.6 42.6 44.6 45Z';
 
   const BODY = {
-    pawn:   'M19 49 C21 41 27 37 28 32 H36 C37 37 43 41 45 49Z',
-    rook:   'M20 49 L23 26 H41 L44 49Z',
-    bishop: 'M20 49 C22 41 27 36 28 30 H36 C37 36 42 41 44 49Z',
-    knight: 'M17 49 C17 40 21 32 27 26 L25 15 L31 19 C39 17 47 23 48 33 L44 35 C41 31 38 32 36 35 C40 39 42 43 44 49Z',
-    queen:  'M17 49 L24 29 H40 L47 49Z',
-    king:   'M16 49 L23 29 H41 L48 49Z'
+    pawn: lathe(PROFILE.pawn), rook: lathe(PROFILE.rook), bishop: lathe(PROFILE.bishop),
+    queen: lathe(PROFILE.queen), king: lathe(PROFILE.king), knight: KNIGHT
   };
   const HEAD = { pawn: [32, 23, 7], bishop: [32, 23, 6], queen: [32, 22, 6], king: [32, 22, 6.4] };
   const EMBLEM_AT = { pawn: [32, 42], rook: [32, 40], bishop: [32, 42], knight: [33, 43], queen: [32, 41], king: [32, 41] };
@@ -197,7 +230,9 @@
     return s;
   }
 
-  /* Returns an <svg> string for a piece. side: 'player' | 'enemy'. */
+  /* Returns an <svg> string for a piece. side: 'player' | 'enemy'.
+   * The figure is drawn flat, then lit as one sculpture: a cylindrical key light from the
+   * upper left, a specular streak, a cool shadow side and ambient occlusion at the foot. */
   CAW.pieceSvg = function (type, civId, side) {
     const civ = CAW.CIVS[civId], kit = KIT[civId];
     if (!civ || !kit || !BODY[type]) return (CAW.PIECES[type] || {}).glyph || '';
@@ -206,20 +241,47 @@
     const a = player ? civ.color : civ.color2;
     const k = kit.metal;
     const e = EMBLEM_AT[type];
-    const gid = 'g' + civId + (player ? 'p' : 'e') + type;
+    const id = civId + (player ? 'p' : 'e') + type;
+    const gid = 'g' + id, kid = 'k' + id, fid = 'f' + id, mid = 'm' + id;
     let s = '<svg class="pic piece-' + type + ' civ-' + civId + '" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="1" y2="0.2">' +
-        '<stop offset="0" stop-color="' + shade(m, .28) + '"/><stop offset=".55" stop-color="' + m + '"/><stop offset="1" stop-color="' + shade(m, -.38) + '"/></linearGradient></defs>' +
-      '<ellipse cx="32" cy="60" rx="24" ry="2.6" fill="#000" opacity=".28"/>' +
+      '<defs>' +
+        '<linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + shade(m, .16) + '"/><stop offset="1" stop-color="' + shade(m, -.12) + '"/></linearGradient>' +
+        '<linearGradient id="' + kid + '" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="' + shade(k, -.35) + '"/><stop offset=".3" stop-color="' + shade(k, .55) + '"/><stop offset=".55" stop-color="' + k + '"/><stop offset="1" stop-color="' + shade(k, -.5) + '"/></linearGradient>' +
+        '<linearGradient id="lh' + id + '" gradientUnits="userSpaceOnUse" x1="12" y1="0" x2="52" y2="0">' +
+          '<stop offset="0" stop-color="#fff" stop-opacity=".06"/><stop offset=".3" stop-color="#fff" stop-opacity=".26"/><stop offset=".42" stop-color="#fff" stop-opacity=".1"/>' +
+          '<stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset=".85" stop-color="#0b1030" stop-opacity=".22"/><stop offset="1" stop-color="#0b1030" stop-opacity=".36"/></linearGradient>' +
+        '<linearGradient id="lv' + id + '" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="50">' +
+          '<stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/><stop offset=".85" stop-color="#000" stop-opacity=".06"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>' +
+        '<radialGradient id="sh' + id + '"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>' +
+        '<mask id="' + mid + '" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64" style="mask-type:alpha"><use href="#' + fid + '"/></mask>' +
+      '</defs>' +
+      '<ellipse cx="32" cy="59.5" rx="27" ry="4" fill="url(#sh' + id + ')"/>' +
       (PLINTH[civId] ? PLINTH[civId](m, a, k) : path('M12 59 H52 V53 H12Z', a, 1.4) + path('M16 53 H48 V49 H16Z', m, 1.2)) +
-      '<g class="fig">' +
+      '<path d="M11 49.4 H53" stroke="#fff" stroke-opacity=".28" stroke-width=".8"/>' +
+      '<g id="' + fid + '" class="fig">' +
+      (type === 'knight' ? path(lathe(PROFILE.knight), 'url(#' + gid + ')', 1.3) : '') +
       path(BODY[type], 'url(#' + gid + ')', 1.4);
-    if (HEAD[type]) s += '<circle cx="' + HEAD[type][0] + '" cy="' + HEAD[type][1] + '" r="' + HEAD[type][2] + '" fill="url(#' + gid + ')" stroke="' + INK + '" stroke-width="1.3"/>';
-    s += '<path d="' + BODY[type] + '" fill="#fff" opacity=".1" transform="translate(-2.2 -1)"/>';
+    if (type === 'knight') {
+      s += line('M26.5 20.5 C29 24 29.5 28 27.5 32', shade(m, -.35), 1.1) + line('M24.6 21 C22.6 25 22.8 29 25.2 32.4', shade(m, -.3), .9) +
+        '<ellipse cx="38.6" cy="22.6" rx="1.5" ry="1.1" fill="' + INK + '"/>' + '<circle cx="45.4" cy="31.2" r=".8" fill="' + INK + '"/>';
+    }
+    if (HEAD[type]) s += '<circle cx="' + HEAD[type][0] + '" cy="' + HEAD[type][1] + '" r="' + HEAD[type][2] + '" fill="url(#' + gid + ')" stroke="' + INK + '" stroke-opacity=".78" stroke-width="1.05"/>';
+    const foot = PROFILE[type];
+    if (foot) {
+      const w = widthAt(foot, 46.4) + 0.9;
+      s += '<rect x="' + (32 - w).toFixed(2) + '" y="45.4" width="' + (2 * w).toFixed(2) + '" height="2.1" rx="1.05" fill="url(#' + kid + ')" stroke="' + INK + '" stroke-opacity=".6" stroke-width=".6"/>';
+    }
+    if (COLLAR[type]) {
+      const c = COLLAR[type];
+      s += '<rect x="' + (32 - c[1]) + '" y="' + (c[0] - 1.2) + '" width="' + (2 * c[1]) + '" height="2.4" rx="1.2" fill="url(#' + kid + ')" stroke="' + INK + '" stroke-opacity=".6" stroke-width=".6"/>';
+    }
     s += kit.emblem(e[0], e[1], k);
     if (GEAR[civId] && GEAR[civId][type]) s += GEAR[civId][type](m, a, k);
     s += kit.top[type](m, a, k);
-    return s + '</g></svg>';
+    s += '</g>' +
+      '<rect width="64" height="64" fill="url(#lh' + id + ')" mask="url(#' + mid + ')"/>' +
+      '<rect width="64" height="64" fill="url(#lv' + id + ')" mask="url(#' + mid + ')"/>';
+    return s + '</svg>';
   };
 
   /* Tiny helper for lists and buttons. */

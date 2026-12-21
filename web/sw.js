@@ -32,6 +32,7 @@ const CORE = [
   "src/engine/check.js",
   "src/engine/rng.js",
   "src/engine/rules.js",
+  "src/engine/skirmish.js",
   "src/i18n/i18n.js",
   "src/i18n/es.js",
   "src/i18n/fr.js",

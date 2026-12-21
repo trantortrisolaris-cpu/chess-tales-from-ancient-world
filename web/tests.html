@@ -44,6 +44,7 @@
 <script src="src/engine/battle.js"></script>
 <script src="src/engine/ai.js"></script>
 <script src="src/engine/campaign.js"></script>
+<script src="src/engine/skirmish.js"></script>
 <script>
 (function () {
   'use strict';
@@ -1310,6 +1311,46 @@
       }
       assert(g.commander.used <= g.commander.uses, civ + ' within limit');
     });
+  });
+
+  test('skirmish: budgets, hiring, gold-for-levels and refunds', function () {
+    var K = CAW.skirmish, a = K.army('rome', 600);
+    eq(a.roster.length, 1); eq(a.roster[0].type, 'king'); eq(a.gold, 600);
+    assert(K.hire(a, 'knight').ok); eq(a.gold, 520);
+    var kn = a.roster[1];
+    eq(K.levelCost(kn), 40);
+    assert(K.levelUp(a, kn.uid).ok); eq(kn.level, 2); eq(kn.xp, CAW.rules.LEVEL_XP[1]); eq(a.gold, 480);
+    eq(K.levelCost(kn), 80);
+    assert(CAW.rules.stats(kn).maxHp > CAW.rules.stats({ type: 'knight', level: 1, xp: 0, items: [] }).maxHp, 'levels add HP');
+    K.levelUp(a, kn.uid); K.levelUp(a, kn.uid); eq(kn.level, 4);
+    eq(K.levelCost(kn), null); assert(!K.levelUp(a, kn.uid).ok, 'capped at max level');
+    eq(K.levelCost(a.roster[0]), 60, 'a king is priced as 120g');
+    var poor = K.army('celts', 30); assert(!K.levelUp(poor, poor.roster[0].uid).ok, 'needs gold');
+    var before = a.gold; assert(K.remove(a, kn.uid).ok); eq(a.gold, 600, 'full refund ' + before);
+    assert(!K.remove(a, a.roster[0].uid).ok, 'king stays');
+  });
+  test('skirmish: both players deploy, both move, either can win', function () {
+    var K = CAW.skirmish;
+    var p = [K.army('rome', 900), K.army('japan', 900)];
+    K.hire(p[0], 'rook'); K.hire(p[0], 'pawn'); K.hire(p[1], 'queen'); K.hire(p[1], 'pawn');
+    K.levelUp(p[1], p[1].roster[1].uid);
+    var dep = [p[0].roster.map(function (e, i) { return { uid: e.uid, r: 7, c: i + 2 }; }),
+               p[1].roster.map(function (e, i) { return { uid: e.uid, r: 0, c: 5 - i }; })];
+    var tm = K.terrainMap('hills', 77);
+    var b = K.battle({ p: p, deploys: dep, field: 'hills', terrainMap: tm, seed: 77 });
+    assert(b.skirmish);
+    eq(b.pieces.filter(function (x) { return x.side === 'enemy'; }).length, 3);
+    p[1].roster.forEach(function (e, i) { var q = b.pieces.find(function (x) { return x.uid === e.uid; }); eq(q.r, 0); eq(q.c, 5 - i); eq(q.side, 'enemy'); });
+    eq(b.pieces.find(function (x) { return x.uid === p[1].roster[1].uid; }).level, 2);
+    var guard = 0;
+    while (b.status === 'active' && guard++ < 300) {
+      var side = b.turn, mv = CAW.check.allLegal(b, side)[0];
+      if (!mv) { CAW.battle.endTurn(b); continue; }
+      var r = CAW.battle.tryMove(b, mv.p, mv.m.r, mv.m.c, { promoteTo: 'ask' });
+      if (r.ok && b.pendingPromotion) { eq(b.pendingPromotion.side, side); CAW.battle.choosePromotion(b, 'queen'); }
+      else if (!r.ok) CAW.battle.endTurn(b);
+    }
+    assert(['won', 'lost', 'draw'].indexOf(b.status) >= 0, 'battle ends: ' + b.status);
   });
 
   var passed = results.filter(function (r) { return r.ok; }).length;
