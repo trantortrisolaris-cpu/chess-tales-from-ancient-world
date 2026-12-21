@@ -40,6 +40,19 @@ Tras cambiar el juego en `web/`: `npm run sync` y vuelve a compilar.
   primer `cap add android`: no se puede cambiar una vez publicada.
 - Sube `versionCode`/`versionName` en `android/app/build.gradle` con cada versión.
 
+## Multijugador online
+- **Multijugador → Crear partida** muestra un código de 5 letras (botón *Compartir* para mandarlo por
+  WhatsApp, etc.). El rival, con la app instalada en su móvil, entra en **Multijugador → Unirse a una
+  partida** y escribe el código. El anfitrión elige campo de batalla y oro; cada uno su civilización.
+- Cada jugador recluta y despliega en su propio móvil, en secreto; después se juega por turnos y cada
+  móvil envía solo su jugada (el motor es determinista, así que ambos ven exactamente la misma partida).
+- No hace falta servidor propio ni cuenta: la app usa brokers MQTT públicos y gratuitos (HiveMQ, EMQX o
+  Mosquitto, por WebSocket seguro). Se necesita conexión a Internet. Los mensajes llevan número de secuencia
+  y se reenvían hasta que el otro los confirma: si un móvil pierde la conexión o se bloquea la pantalla, al
+  volver se pone al día solo. Si se **cierra** la app, esa partida se pierde.
+- Los brokers públicos no garantizan disponibilidad; la lista está en `web/src/net.js` (`BROKERS`) por si
+  algún día quieres usar uno propio.
+
 ## Notas
 - Las partidas se guardan en el almacenamiento de la app (independiente del navegador). Si desinstalas
   la app, se pierde el guardado.

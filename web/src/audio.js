@@ -119,19 +119,34 @@
 
   /* ---------------------------------------------------------------- voices */
   function lcg(seed) { let s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
-  function noiseBuffer(ctx, secs) {
-    const buf = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * secs)), ctx.sampleRate);
-    const d = buf.getChannelData(0), r = lcg(12345);
-    for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1;
+  /* Sample data is computed once per sample rate and reused by every context: the music is
+   * rendered offline in many small contexts, and recomputing it each time would stall the UI. */
+  const DATA = {};
+  function cached(key, make) { return DATA[key] || (DATA[key] = make()); }
+  function toBuffer(ctx, chans) {
+    const buf = ctx.createBuffer(chans.length, chans[0].length, ctx.sampleRate);
+    chans.forEach(function (d, ch) { if (buf.copyToChannel) buf.copyToChannel(d, ch); else buf.getChannelData(ch).set(d); });
     return buf;
   }
+  function noiseBuffer(ctx, secs) {
+    const sr = ctx.sampleRate;
+    return toBuffer(ctx, cached('noise' + sr + ':' + secs, function () {
+      const d = new Float32Array(Math.max(1, Math.floor(sr * secs))), r = lcg(12345);
+      for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1;
+      return [d];
+    }));
+  }
   function reverbIR(ctx, secs) {
-    const n = Math.floor(ctx.sampleRate * secs), buf = ctx.createBuffer(2, n, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = buf.getChannelData(ch), r = lcg(777 + ch * 99);
-      for (let i = 0; i < n; i++) d[i] = (r() * 2 - 1) * Math.pow(1 - i / n, 2.6) * (i < 400 ? i / 400 : 1);
-    }
-    return buf;
+    const sr = ctx.sampleRate;
+    return toBuffer(ctx, cached('ir' + sr + ':' + secs, function () {
+      const n = Math.floor(sr * secs), out = [];
+      for (let ch = 0; ch < 2; ch++) {
+        const d = new Float32Array(n), r = lcg(777 + ch * 99);
+        for (let i = 0; i < n; i++) d[i] = (r() * 2 - 1) * Math.pow(1 - i / n, 2.6) * (i < 400 ? i / 400 : 1);
+        out.push(d);
+      }
+      return out;
+    }));
   }
   function env(g, t, a, peak, d, rel) {
     g.gain.setValueAtTime(0.0001, t);
@@ -152,18 +167,21 @@
     const key = inst + Math.round(f * 4);
     if (cache[key]) return cache[key];
     const s = STRINGS[inst] || STRINGS.lyre, sr = ctx.sampleRate;
-    const N = Math.max(2, Math.round(sr / f)), len = Math.floor(sr * s.secs);
-    const buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0), r = lcg(N * 97 + inst.length);
-    let prev = 0;
-    for (let i = 0; i < N && i < len; i++) { prev += s.bright * ((r() * 2 - 1) - prev); d[i] = prev; }
-    // A pluck near the bridge: subtract a delayed copy (comb) for a less "noisy" attack.
-    const pick = Math.max(1, Math.floor(N * 0.13));
-    for (let i = N - 1; i >= pick; i--) d[i] -= d[i - pick] * 0.6;
-    for (let i = N; i < len; i++) d[i] = s.decay * 0.5 * (d[i - N] + (i - N - 1 >= 0 ? d[i - N - 1] : 0));
-    let peak = 0;
-    for (let i = 0; i < Math.min(len, N * 4); i++) peak = Math.max(peak, Math.abs(d[i]));
-    if (peak > 0) for (let i = 0; i < len; i++) d[i] /= peak;
-    return (cache[key] = { buf: buf, rate: f / (sr / N) });
+    const N = Math.max(2, Math.round(sr / f));
+    const d = cached('ks' + sr + key, function () {
+      const len = Math.floor(sr * s.secs), d = new Float32Array(len), r = lcg(N * 97 + inst.length);
+      let prev = 0;
+      for (let i = 0; i < N && i < len; i++) { prev += s.bright * ((r() * 2 - 1) - prev); d[i] = prev; }
+      // A pluck near the bridge: subtract a delayed copy (comb) for a less "noisy" attack.
+      const pick = Math.max(1, Math.floor(N * 0.13));
+      for (let i = N - 1; i >= pick; i--) d[i] -= d[i - pick] * 0.6;
+      for (let i = N; i < len; i++) d[i] = s.decay * 0.5 * (d[i - N] + (i - N - 1 >= 0 ? d[i - N - 1] : 0));
+      let peak = 0;
+      for (let i = 0; i < Math.min(len, N * 4); i++) peak = Math.max(peak, Math.abs(d[i]));
+      if (peak > 0) for (let i = 0; i < len; i++) d[i] /= peak;
+      return d;
+    });
+    return (cache[key] = { buf: toBuffer(ctx, [d]), rate: f / (sr / N) });
   }
 
   function osc(ctx, type, f, t, stop, det) {
@@ -360,20 +378,51 @@
   const WIND_UP = { strike: 'swing', power: 'heavy', precise: 'swing', pierce: 'thrust', charge: 'charge', bash: 'bash', disorient: 'bash', raid: 'charge' };
 
   /* ---------------------------------------------------------------- engine */
+  /* The soundtrack is NOT synthesised live. Live synthesis means hundreds of oscillators,
+   * filters and convolver sends running on the real-time audio thread, which a phone cannot
+   * keep up with: the music stutters. Instead the score is rendered ahead of time, a couple
+   * of bars at a time, in an OfflineAudioContext (off the real-time thread, faster than
+   * real time), and the finished buffers are queued back to back. Each chunk carries its own
+   * ringing tail, so consecutive chunks overlap and sum exactly like a continuous rendering. */
+  const CHUNK_BARS = 2;        // bars per rendered chunk
+  const TAIL = 3.2;            // seconds of release + reverb rendered past each chunk
+  const AHEAD = 9;             // keep this many seconds of music queued
+  const MUSIC_RATE = 32000;    // the score has nothing above ~12 kHz; a lower rate renders faster
+
+  /* Offline: the musical mix (dry + reverb) of a few bars, without the master compressor. */
+  function renderChunk(civ, mood, startBar, nBars, seed, sr) {
+    const OAC = global.OfflineAudioContext || global.webkitOfflineAudioContext;
+    let len = 0;
+    const bars = [];
+    for (let i = 0; i < nBars; i++) { const b = bar(civ, mood, startBar + i, seed); bars.push({ at: len, b: b }); len += b.len; }
+    const ctx = new OAC(2, Math.ceil((len + TAIL) * sr), sr);
+    const out = ctx.createGain(), rev = ctx.createGain(), conv = ctx.createConvolver();
+    conv.buffer = reverbIR(ctx, 2.8); rev.gain.value = 0.35; rev.connect(conv); conv.connect(ctx.destination); out.connect(ctx.destination);
+    const noise = noiseBuffer(ctx, 2);
+    bars.forEach(function (x) { x.b.events.forEach(function (e) { play(ctx, out, rev, e, x.at, noise); }); });
+    const done = ctx.startRendering();
+    // Old WebKit returns undefined and fires oncomplete instead.
+    const p = done && done.then ? done : new Promise(function (res) { ctx.oncomplete = function (ev) { res(ev.renderedBuffer); }; });
+    return p.then(function (buf) { return { buf: buf, len: len }; });
+  }
+
   const KEY = 'caw_audio_v1';
   const A = {
     ctx: null, master: null, rev: null, noise: null,
     muted: false, vol: 0.5, mood: null, civ: 'rome', seed: 1,
     barIndex: 0, nextTime: 0, timer: null, unlocked: false,
+    sessId: 0, inflight: -1, sources: [],
 
     load: function () {
       try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) { A.muted = !!s.muted; A.vol = s.vol == null ? 0.5 : s.vol; } } catch (e) { /* ignore */ }
     },
     persist: function () { try { localStorage.setItem(KEY, JSON.stringify({ muted: A.muted, vol: A.vol })); } catch (e) { /* ignore */ } },
 
-    graph: function (ctx) {
+    /* Live graph: master -> high shelf -> compressor -> speakers. The live reverb is only for
+     * the sound effects (the music brings its own), so it is kept short and cheap. */
+    graph: function (ctx, irSecs) {
       const out = ctx.createGain(), comp = ctx.createDynamicsCompressor(), rev = ctx.createGain(), conv = ctx.createConvolver(), shelf = ctx.createBiquadFilter();
-      conv.buffer = reverbIR(ctx, 2.8); rev.gain.value = 0.35; rev.connect(conv); conv.connect(out);
+      conv.buffer = reverbIR(ctx, irSecs || 2.8); rev.gain.value = 0.35; rev.connect(conv); conv.connect(out);
       shelf.type = 'highshelf'; shelf.frequency.value = 7000; shelf.gain.value = -4;
       comp.threshold.value = -16; comp.ratio.value = 3;
       out.connect(shelf); shelf.connect(comp); comp.connect(ctx.destination);
@@ -385,12 +434,13 @@
       const AC = global.AudioContext || global.webkitAudioContext;
       if (!AC) return;
       try {
-        A.ctx = new AC();
-        const g = A.graph(A.ctx); A.master = g.out; A.rev = g.rev;
+        // 'balanced' gives the audio thread a roomier buffer than 'interactive' on Android.
+        try { A.ctx = new AC({ latencyHint: 'balanced' }); } catch (e) { A.ctx = new AC(); }
+        const g = A.graph(A.ctx, 1.4); A.master = g.out; A.rev = g.rev;
         A.noise = noiseBuffer(A.ctx, 2);
         A.master.gain.value = A.muted ? 0 : A.vol;
         A.unlocked = true;
-        if (A.mood) { A.newSession(); A.start(); }
+        if (A.mood) { A.nextTime = A.ctx.currentTime + 0.1; A.newSession(); A.start(); }
       } catch (e) { A.unlocked = false; }
     },
 
@@ -407,47 +457,67 @@
       const same = mood === A.mood && civ === A.civ;
       A.mood = mood; A.civ = civ;
       if (!A.unlocked || same) return;
-      A.barIndex = 0; A.nextTime = A.ctx.currentTime + 0.3;
+      A.barIndex = 0; A.nextTime = A.ctx.currentTime + 0.1;
       A.seed = (A.seed * 16807) % 2147483647 || 1;     // a new tune each time the scene changes
       A.newSession();
       A.start();
     },
 
-    /* Each mood gets its own bus; the previous one fades out so moods never overlap. */
+    /* Each mood gets its own bus; the previous one fades out so moods never overlap. Chunks
+     * still being rendered for the old mood are thrown away when they arrive. */
     newSession: function () {
-      const old = A.sess, ctx = A.ctx, now = ctx.currentTime;
+      const old = A.sess, ctx = A.ctx, now = ctx.currentTime, oldSources = A.sources;
+      A.sessId++; A.sources = [];
       if (old) {
         old.out.gain.cancelScheduledValues(now);
         old.out.gain.setValueAtTime(old.out.gain.value, now);
         old.out.gain.linearRampToValueAtTime(0.0001, now + 0.8);
-        setTimeout(function () { try { old.out.disconnect(); old.rev.disconnect(); } catch (e) { /* ignore */ } }, 1100);
+        setTimeout(function () {
+          oldSources.forEach(function (s) { try { s.stop(); } catch (e) { /* ignore */ } });
+          try { old.out.disconnect(); } catch (e) { /* ignore */ }
+        }, 1100);
       }
-      const out = ctx.createGain(), rev = ctx.createGain();
+      const out = ctx.createGain();
       out.gain.setValueAtTime(0.0001, now); out.gain.linearRampToValueAtTime(1, now + 0.6);
-      out.connect(A.master); rev.connect(A.rev);
-      A.sess = { out: out, rev: rev };
+      out.connect(A.master);
+      A.sess = { out: out };
     },
 
     start: function () {
       if (!A.unlocked || A.muted) return;
       if (A.ctx.state === 'suspended') A.ctx.resume();
       if (A.timer) clearInterval(A.timer);
-      if (A.nextTime < A.ctx.currentTime) A.nextTime = A.ctx.currentTime + 0.1;
-      A.pump(); A.timer = setInterval(A.pump, 500);
+      A.pump(); A.timer = setInterval(A.pump, 700);
     },
     pause: function () { if (A.timer) { clearInterval(A.timer); A.timer = null; } if (A.ctx && A.ctx.state === 'running') A.ctx.suspend(); },
     resume: function () { if (A.unlocked && !A.muted) { A.ctx.resume(); A.start(); } },
 
+    /* Keep AHEAD seconds of music queued: render the next chunk if we are short of it. */
     pump: function () {
-      if (!A.ctx || !A.mood || A.muted) return;
-      while (A.nextTime < A.ctx.currentTime + 2.5) {
-        // one-shot moods (victory/defeat) play 8 bars and then drop back to ambience
-        const b = bar(A.civ, A.mood, A.barIndex, A.seed);
-        if (!A.sess) A.newSession();
-        b.events.forEach(function (e) { play(A.ctx, A.sess.out, A.sess.rev, e, A.nextTime, A.noise); });
-        A.nextTime += b.len; A.barIndex++;
-        if ((A.mood === 'victory' || A.mood === 'defeat') && A.barIndex >= 8) { A.mood = 'camp'; A.barIndex = 0; }
-      }
+      if (!A.ctx || !A.mood || A.muted || A.inflight === A.sessId) return;
+      if (A.nextTime > A.ctx.currentTime + AHEAD) return;
+      // one-shot moods (victory/defeat) play 8 bars and then drop back to ambience
+      if ((A.mood === 'victory' || A.mood === 'defeat') && A.barIndex >= 8) { A.mood = 'camp'; A.barIndex = 0; }
+      const id = A.sessId, civ = A.civ, mood = A.mood, startBar = A.barIndex, seed = A.seed;
+      // The first chunk of a scene is a single bar, so the new music starts sooner.
+      let n = startBar === 0 ? 1 : CHUNK_BARS;
+      if (mood === 'victory' || mood === 'defeat') n = Math.min(n, 8 - startBar);
+      A.inflight = id;
+      A.barIndex += n;
+      renderChunk(civ, mood, startBar, n, seed, Math.min(MUSIC_RATE, A.ctx.sampleRate)).then(function (r) {
+        if (A.inflight === id) A.inflight = -1;
+        if (id !== A.sessId || !A.sess) return;             // the scene changed meanwhile
+        const now = A.ctx.currentTime;
+        // Never start a chunk in the past (that would cut its first notes): if rendering fell
+        // behind, the music simply resumes a moment later.
+        if (A.nextTime < now + 0.05) A.nextTime = now + 0.05;
+        const src = A.ctx.createBufferSource();
+        src.buffer = r.buf; src.connect(A.sess.out); src.start(A.nextTime);
+        A.sources.push(src);
+        src.onended = function () { const i = A.sources.indexOf(src); if (i >= 0) A.sources.splice(i, 1); try { src.disconnect(); } catch (e) { /* ignore */ } };
+        A.nextTime += r.len;
+        A.pump();
+      }, function () { if (A.inflight === id) A.inflight = -1; });
     },
 
     /* Duck the music briefly so an effect cuts through. */

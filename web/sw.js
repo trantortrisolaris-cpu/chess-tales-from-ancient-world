@@ -1,6 +1,6 @@
 /* Service worker: lets the game install as an app and run with no connection.
  * Network-first (so a new deploy is picked up as soon as you are online), cache as the fallback. */
-const VERSION = 'ancient-world-v11';
+const VERSION = 'ancient-world-v12';
 const CORE = [
   "./",
   "index.html",
@@ -12,6 +12,7 @@ const CORE = [
   "icons/icon-maskable-512.png",
   "src/app.js",
   "src/audio.js",
+  "src/net.js",
   "src/data/actions.js",
   "src/data/civs.js",
   "src/data/commanders.js",

@@ -1,4 +1,4 @@
-/* Skirmish: a two-player battle outside the campaign (hot-seat, one device).
+/* Skirmish: a two-player battle outside the campaign (played online, one device each).
  * Each player picks a civilization and a gold budget, then buys pieces, weapons and
  * levels. An army here has the same shape as a campaign camp ({ civId, gold, roster }),
  * so recruiting and gear reuse the campaign rules. */
